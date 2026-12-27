@@ -857,32 +857,49 @@ static void PuzzleDoorFix()
 	}
 }
 
-// Chief's House well lid. Shooting the board that props up the lid starts a scripted task (function 0x8CD7F0, two copies like the puzzle) that moves the lid
-// one step, calls the game's wait(1) and repeats: a growing angle step, then a short bounce. The game's wait(1) means "until the next tick" at any
-// frame rate (the timer for 1 is 0.00001, while longer waits count down with the frame time), so at 120 FPS the whole fall took a quarter of the time and
-// the bounce was lost. The wait calls of the animation are redirected to a version that waits once per 1/dt ticks and, so the lid does not move at 30 Hz,
-// blends the lid's angle from the previous step to the new one over those ticks (the script reads the angle back, so each step ends on the exact value).
+// Well lids (Chief's House and Farm). Shooting the board that props up a well lid starts a scripted task that moves the lid one step, calls the game's
+// wait(1) and repeats: a growing angle step (Chief's House) or a short bounce (Farm: the fall itself is already scaled by the frame time). The game's wait(1)
+// means "until the next tick" at any frame rate (the timer for 1 is 0.00001, while longer waits count down with the frame time), so at 120 FPS the whole
+// fall or bounce took a quarter of the time. The wait calls of the animation are redirected to a version that waits once per 1/dt ticks and, so the lid
+// does not move at 30 Hz, blends the lid's angle from the previous step to the new one over those ticks (the script reads the angle back, so each step
+// ends on the exact value). Functions: Chief's House 0x8CD7F0 (two copies, like the puzzle), Farm 0x8C9370.
 typedef void(__cdecl* WaitFn)(int);
 typedef uint8_t*(__cdecl* GetObjFn)(int);
+typedef void(__cdecl* LidFn)(uint8_t*);
+struct WellLidSite { uint32_t ret; int angOff; int objId; int argIdObjOff; bool final; };
 static WaitFn s_wellLidWait = nullptr;
 static GetObjFn s_wellLidGetObj = nullptr;
-static uint32_t s_wellLidFinalRet[2] = {};
+static std::vector<WellLidSite> s_wellLidSites;
+static uint8_t* s_farmLidArg = nullptr; // argument block of the running Farm lid task: +4 = id of the lid object
+static LidFn s_farmLidOrig = nullptr;
 static float s_wellLidPrev = std::numeric_limits<float>::quiet_NaN();
+
+static void __cdecl FarmLid_Hook(uint8_t* arg)
+{
+	s_farmLidArg = arg;
+	s_farmLidOrig(arg);
+}
+
 static void __cdecl WellLidWait_Hook(int n)
 {
 	const uint32_t ret = *(uint32_t*)_AddressOfReturnAddress();
-	const bool final = ret == s_wellLidFinalRet[0] || ret == s_wellLidFinalRet[1];
+	const WellLidSite* site = nullptr;
+	for (auto& s : s_wellLidSites)
+		if (s.ret == ret) { site = &s; break; }
 	const float dt = GlobalPtr()->deltaTime_70;
 	int ticks = 1;
 	if (re4t::cfg->bFixMovingGeometrySpeed && n == 1 && dt > 0.0f && dt < 1.0f)
 		ticks = std::max(1, (int)std::floor(1.0f / dt + 0.5f));
 	float* ang = nullptr;
-	if (ticks > 1 && s_wellLidGetObj)
+	if (site && ticks > 1 && s_wellLidGetObj)
 	{
-		uint8_t* obj = s_wellLidGetObj(0x30); // the lid (its first child part holds the angle the script changes)
+		int id = site->objId;
+		if (site->argIdObjOff >= 0)
+			id = s_farmLidArg ? *(int*)(s_farmLidArg + site->argIdObjOff) : -1;
+		uint8_t* obj = id >= 0 ? s_wellLidGetObj(id) : nullptr; // the lid (its first child part holds the angle the script changes)
 		uint8_t* part = obj ? *(uint8_t**)(obj + 0xF4) : nullptr;
 		if (part)
-			ang = (float*)(part + 0xA8);
+			ang = (float*)(part + site->angOff);
 	}
 	if (!ang)
 	{
@@ -898,42 +915,83 @@ static void __cdecl WellLidWait_Hook(int n)
 		*ang = a0 + (a1 - a0) * (float)i / (float)ticks;
 		s_wellLidWait(n);
 	}
-	s_wellLidPrev = final ? std::numeric_limits<float>::quiet_NaN() : a1;
+	s_wellLidPrev = site->final ? std::numeric_limits<float>::quiet_NaN() : a1;
+}
+
+// Redirects the wait calls at the given offsets of a lid function; all of them must be calls to the same wait function.
+static bool WellLidPatchWaits(uint8_t* fn, const int* offs, int count, int angOff, int objId, int argIdObjOff)
+{
+	uint32_t dest = 0;
+	for (int i = 0; i < count; i++)
+	{
+		if (fn[offs[i]] != 0xE8)
+			return false;
+		const uint32_t d = (uint32_t)injector::GetBranchDestination(fn + offs[i]).as_int();
+		if (!dest) dest = d;
+		else if (d != dest) return false;
+	}
+	if (s_wellLidWait && s_wellLidWait != (WaitFn)dest)
+		return false;
+	s_wellLidWait = (WaitFn)dest;
+	for (int i = 0; i < count; i++)
+	{
+		s_wellLidSites.push_back({ (uint32_t)(fn + offs[i] + 5), angOff, objId, argIdObjOff, i == count - 1 });
+		injector::MakeCALL(fn + offs[i], WellLidWait_Hook, true);
+	}
+	return true;
 }
 
 static void WellLidFix()
 {
+	// Chief's House: the wait calls after the first wait loop (which only waits for the trigger)
 	auto lid = hook::pattern("55 8B EC 83 EC 08 53 56 57 6A 31 E8 ? ? ? ? 6A 30 8B F8 E8 ? ? ? ? 8B F0 B8 20 00 00 00");
 	if (lid.size() < 1 || lid.size() > 2)
+		spd::log()->info("{} -> Chief's House lid: pattern matches {} (expected 1 or 2), not applied", __FUNCTION__, lid.size());
+	else
 	{
-		spd::log()->info("{} -> pattern matches: {} (expected 1 or 2), not applied", __FUNCTION__, lid.size());
-		return;
+		static const int kWaitSites[] = { 0x16B, 0x227, 0x24E, 0x273, 0x298 };
+		for (size_t c = 0; c < lid.size(); c++)
+		{
+			uint8_t* fn = lid.get(c).get<uint8_t>(0);
+			if (fn[20] != 0xE8 || !WellLidPatchWaits(fn, kWaitSites, 5, 0xA8, 0x30, -1))
+			{
+				spd::log()->info("{} -> Chief's House lid copy {} at {:p}: unexpected wait call sites, not applied", __FUNCTION__, c, (void*)fn);
+				continue;
+			}
+			if (!s_wellLidGetObj)
+				s_wellLidGetObj = (GetObjFn)injector::GetBranchDestination(fn + 20).as_int();
+			spd::log()->info("{} -> Chief's House lid copy {}: {:p}, waits scaled by frame time", __FUNCTION__, c, (void*)fn);
+		}
 	}
-	// the wait calls of the animation, as offsets from the start of the function (after the first wait loop that only waits for the trigger)
-	static const int kWaitSites[] = { 0x16B, 0x227, 0x24E, 0x273, 0x298 };
-	for (size_t c = 0; c < lid.size(); c++)
+
+	// Farm: the four waits of the bounce at the end (the fall before them is already scaled by the frame time)
+	auto farm = hook::pattern("55 8B EC 51 53 56 8B 75 08 8B 06 57 50 E8 ? ? ? ? 8B 4E 04 51 8B F8 E8 ? ? ? ? D9 05");
+	if (farm.size() != 1)
+		spd::log()->info("{} -> Farm lid: pattern matches {} (expected 1), not applied", __FUNCTION__, farm.size());
+	else
 	{
-		uint8_t* fn = lid.get(c).get<uint8_t>(0);
-		uint32_t dest = 0;
-		bool ok = fn[20] == 0xE8;
-		for (int off : kWaitSites)
+		uint8_t* fn = farm.get_first<uint8_t>(0);
+		static const int kFarmWaitSites[] = { 0x238, 0x25F, 0x284, 0x2A9 };
+		GetObjFn getObj = (GetObjFn)injector::GetBranchDestination(fn + 13).as_int();
+		if (s_wellLidGetObj && s_wellLidGetObj != getObj)
+			spd::log()->info("{} -> Farm lid: unexpected object lookup, not applied", __FUNCTION__);
+		else if (!WellLidPatchWaits(fn, kFarmWaitSites, 4, 0xA0, -1, 4))
+			spd::log()->info("{} -> Farm lid at {:p}: unexpected wait call sites, not applied", __FUNCTION__, (void*)fn);
+		else
 		{
-			if (!ok || fn[off] != 0xE8) { ok = false; break; }
-			const uint32_t d = (uint32_t)injector::GetBranchDestination(fn + off).as_int();
-			if (!dest) dest = d;
-			else if (d != dest) { ok = false; break; }
+			s_wellLidGetObj = getObj;
+			// the first 6 bytes (push ebp; mov ebp, esp; push ecx; push ebx; push esi) hold no relative offsets, so they can be copied as they are
+			uint8_t* tramp = (uint8_t*)VirtualAlloc(nullptr, 16, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+			if (tramp)
+			{
+				memcpy(tramp, fn, 6);
+				tramp[6] = 0xE9;
+				*(int32_t*)(tramp + 7) = int32_t((fn + 6) - (tramp + 11));
+				s_farmLidOrig = (LidFn)tramp;
+				injector::MakeJMP(fn, FarmLid_Hook, true);
+				spd::log()->info("{} -> Farm lid: {:p}, bounce waits scaled by frame time", __FUNCTION__, (void*)fn);
+			}
 		}
-		if (!ok)
-		{
-			spd::log()->info("{} -> copy {} at {:p}: unexpected wait call sites, not applied", __FUNCTION__, c, (void*)fn);
-			continue;
-		}
-		s_wellLidWait = (WaitFn)dest;
-		s_wellLidGetObj = (GetObjFn)injector::GetBranchDestination(fn + 20).as_int();
-		s_wellLidFinalRet[c] = (uint32_t)(fn + 0x298 + 5);
-		for (int off : kWaitSites)
-			injector::MakeCALL(fn + off, WellLidWait_Hook, true);
-		spd::log()->info("{} -> well lid copy {}: {:p}, waits scaled by frame time", __FUNCTION__, c, (void*)fn);
 	}
 }
 
