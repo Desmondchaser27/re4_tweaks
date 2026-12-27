@@ -1279,17 +1279,17 @@ void cfgMenuRender()
 						ImGui::Bullet(); ImGui::SameLine(); ImGui::TextWrapped("The head-eating Plaga parasites.");
 					}
 
-					// FixFallingItemsSpeed
-					if ((OptionsFilter.PassFilter("FixFallingItemsSpeed") && OptionsFilter.IsActive()) || !OptionsFilter.IsActive())
+					// FixAshleyBustPhysics
+					if ((OptionsFilter.PassFilter("FixAshleyBustPhysics") && OptionsFilter.IsActive()) || !OptionsFilter.IsActive())
 					{
 						ImGui_ColumnSwitch();
 
-						re4t::cfg->HasUnsavedChanges |= ImGui::Checkbox("FixFallingItemsSpeed", &re4t::cfg->bFixFallingItemsSpeed);
+						re4t::cfg->HasUnsavedChanges |= ImGui::Checkbox("FixAshleyBustPhysics", &re4t::cfg->bFixAshleyBustPhysics);
 
 						ImGui_ItemSeparator();
 
 						ImGui::Dummy(ImVec2(10, 10 * esHook._cur_monitor_dpi));
-						ImGui::TextWrapped("Fixes the speed of falling items when using framerates other than 30FPS, making them not fall at double speed.");
+						ImGui::TextWrapped("Fixes difference between 30/60FPS on physics applied to Ashley.");
 					}
 
 					// FixCompartmentsOpeningSpeed
@@ -1305,6 +1305,47 @@ void cfgMenuRender()
 						ImGui::TextWrapped("Fixes the speed of opening compartments such as drawers, cabinets, chests, boxes, shelves, etc.");
 					}
 
+					// FixEnemyBehaviorAtHigherFPS
+					if ((OptionsFilter.PassFilter("FixEnemyBehaviorAtHigherFPS") && OptionsFilter.IsActive()) || !OptionsFilter.IsActive())
+					{
+						ImGui_ColumnSwitch();
+
+						re4t::cfg->HasUnsavedChanges |= ImGui::Checkbox("FixEnemyBehaviorAtHigherFPS", &re4t::cfg->bFixEnemyBehaviorAtHigherFPS);
+
+						ImGui_ItemSeparator();
+
+						ImGui::Dummy(ImVec2(10, 10 * esHook._cur_monitor_dpi));
+						ImGui::TextWrapped("Fixes the behavior of enemies when using framerates above 30FPS: how fast they turn, getting stuck repeating their animation when climbing over obstacles, and failing to jump down from ledges.");
+						ImGui::TextWrapped("The climbing and jumping fixes also need FixSoundRepeat enabled. Has no effect at 30FPS. Turn off to get the original behavior.");
+					}
+
+					// FixEnemyPhysicsAtHigherFPS
+					if ((OptionsFilter.PassFilter("FixEnemyPhysicsAtHigherFPS") && OptionsFilter.IsActive()) || !OptionsFilter.IsActive())
+					{
+						ImGui_ColumnSwitch();
+
+						re4t::cfg->HasUnsavedChanges |= ImGui::Checkbox("FixEnemyPhysicsAtHigherFPS", &re4t::cfg->bFixEnemyPhysicsAtHigherFPS);
+
+						ImGui_ItemSeparator();
+
+						ImGui::Dummy(ImVec2(10, 10 * esHook._cur_monitor_dpi));
+						ImGui::TextWrapped("Fixes the physics of enemies when using framerates above 30FPS: bodies sinking into and sliding down the floor after death, bodies and limbs sliding or flickering on slopes, and the spin of thrown axes and similar objects.");
+						ImGui::TextWrapped("Has no effect at 30FPS. Turn off to get the original behavior.");
+					}
+
+					// FixFallingItemsSpeed
+					if ((OptionsFilter.PassFilter("FixFallingItemsSpeed") && OptionsFilter.IsActive()) || !OptionsFilter.IsActive())
+					{
+						ImGui_ColumnSwitch();
+
+						re4t::cfg->HasUnsavedChanges |= ImGui::Checkbox("FixFallingItemsSpeed", &re4t::cfg->bFixFallingItemsSpeed);
+
+						ImGui_ItemSeparator();
+
+						ImGui::Dummy(ImVec2(10, 10 * esHook._cur_monitor_dpi));
+						ImGui::TextWrapped("Fixes the speed of falling items when using framerates other than 30FPS, making them not fall at double speed.");
+					}
+
 					// FixMovingGeometrySpeed
 					if ((OptionsFilter.PassFilter("FixMovingGeometrySpeed") && OptionsFilter.IsActive()) || !OptionsFilter.IsActive())
 					{
@@ -1316,19 +1357,6 @@ void cfgMenuRender()
 
 						ImGui::Dummy(ImVec2(10, 10 * esHook._cur_monitor_dpi));
 						ImGui::TextWrapped("Fixes the speed of moving geometry such as: doors, passages, gates, ceilings, etc.");
-					}
-
-					// FixTurningSpeed
-					if ((OptionsFilter.PassFilter("FixTurningSpeed") && OptionsFilter.IsActive()) || !OptionsFilter.IsActive())
-					{
-						ImGui_ColumnSwitch();
-
-						re4t::cfg->HasUnsavedChanges |= ImGui::Checkbox("FixTurningSpeed", &re4t::cfg->bFixTurningSpeed);
-
-						ImGui_ItemSeparator();
-
-						ImGui::Dummy(ImVec2(10, 10 * esHook._cur_monitor_dpi));
-						ImGui::TextWrapped("Fixes speed of backwards turning when using framerates other than 30FPS.");
 					}
 
 					// FixQTE
@@ -1358,17 +1386,17 @@ void cfgMenuRender()
 						ImGui::TextWrapped("Fixes sounds from animations (footsteps, door kicks, player kicks, etc.) playing several times in a row when using framerates above 30FPS.");
 					}
 
-					// FixAshleyBustPhysics
-					if ((OptionsFilter.PassFilter("FixAshleyBustPhysics") && OptionsFilter.IsActive()) || !OptionsFilter.IsActive())
+					// FixTurningSpeed
+					if ((OptionsFilter.PassFilter("FixTurningSpeed") && OptionsFilter.IsActive()) || !OptionsFilter.IsActive())
 					{
 						ImGui_ColumnSwitch();
 
-						re4t::cfg->HasUnsavedChanges |= ImGui::Checkbox("FixAshleyBustPhysics", &re4t::cfg->bFixAshleyBustPhysics);
+						re4t::cfg->HasUnsavedChanges |= ImGui::Checkbox("FixTurningSpeed", &re4t::cfg->bFixTurningSpeed);
 
 						ImGui_ItemSeparator();
 
 						ImGui::Dummy(ImVec2(10, 10 * esHook._cur_monitor_dpi));
-						ImGui::TextWrapped("Fixes difference between 30/60FPS on physics applied to Ashley.");
+						ImGui::TextWrapped("Fixes speed of backwards turning when using framerates other than 30FPS.");
 					}
 
 					// EnableFastMath

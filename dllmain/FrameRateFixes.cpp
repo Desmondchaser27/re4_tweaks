@@ -282,7 +282,7 @@ static GanadoCollisionFn GanadoCollisionOrig = nullptr;
 static void __fastcall GanadoCollisionHook(void* mgr, void* edx, void* em, int arg)
 {
 	uint8_t* b = (uint8_t*)em;
-	if (re4t::cfg->bFixMovingGeometrySpeed && GlobalPtr()->deltaTime_70 < 1.0f && em && !IsBadReadPtr(b + 0x4B0, 4) &&
+	if (re4t::cfg->bFixEnemyBehaviorAtHigherFPS && GlobalPtr()->deltaTime_70 < 1.0f && em && !IsBadReadPtr(b + 0x4B0, 4) &&
 		ClimbingGanado(b + 0x1D8) && (*(uint32_t*)(b + 0x4B0) & 0x20000))
 		return;
 	GanadoCollisionOrig(mgr, edx, em, arg);
@@ -363,7 +363,7 @@ static void AnimEventRepeatFix()
 				// Exception: event 0x0400 on a Ganado that is climbing over an obstacle (routines 1.60 / 1.61 / 1.63 / 1.67) is not a
 				// one-shot sound but a state flag that has to stay set on every tick of its window (GanadoClimbCollisionFix reads it),
 				// so it is kept.
-				const bool climbing = ClimbingGanado(seq);
+				const bool climbing = re4t::cfg->bFixEnemyBehaviorAtHigherFPS && ClimbingGanado(seq);
 				// Event 0x4000 in the jump-down routine 1.67 is the same kind of window: while it is set the handler skips its landing check.
 				const uint32_t keep = climbing ? ((events & 0x0400) | ((seq - 0x1D8)[0xFD] == 67 ? (events & 0x4000) : 0)) : 0u;
 				*(uint32_t*)(seq + 0xB0) = pos | (keep << 16);
@@ -744,10 +744,8 @@ static float s_thrownSpinStep = 0.62831855f;
 
 void ThrownSpinFix_Update()
 {
-	if (!re4t::cfg->bFixMovingGeometrySpeed)
-		return;
 	const float dt = GlobalPtr()->deltaTime_70;
-	s_thrownSpinStep = dt > 0.0f ? 0.62831855f * dt : 0.62831855f;
+	s_thrownSpinStep = re4t::cfg->bFixEnemyPhysicsAtHigherFPS && dt > 0.0f ? 0.62831855f * dt : 0.62831855f;
 }
 
 static void ThrownSpinFix()
@@ -902,7 +900,7 @@ static int s_corpseConstCount = 0;
 
 void CorpseSinkFix_Update()
 {
-	const double dt = GlobalPtr()->deltaTime_70;
+	const double dt = re4t::cfg->bFixEnemyPhysicsAtHigherFPS ? GlobalPtr()->deltaTime_70 : 1.0;
 	for (int i = 0; i < s_corpseConstCount; i++)
 		s_corpseConsts[i].scaled = s_corpseConsts[i].base * dt;
 }
@@ -969,6 +967,11 @@ static EmSlopePending& EmSlopePendingFor(void* em)
 
 static void __fastcall EmSlopeMove_Hook(void* thisPtr, void* edx)
 {
+	if (!re4t::cfg->bFixEnemyPhysicsAtHigherFPS)
+	{
+		EmSlopeMove_orig(thisPtr, edx);
+		return;
+	}
 	const int interval = CurrentFrameRate() / 30;
 	if (interval > 1 && (GlobalPtr()->frameCounter_530C % interval) != 0)
 	{
@@ -1053,7 +1056,7 @@ static int __fastcall EmFlagTest_Hook(void* thisPtr, void* edx, int bit)
 {
 	const int real = EmFlagTest_orig(thisPtr, edx, bit);
 	const int interval = CurrentFrameRate() / 30;
-	if (bit != 3 || interval <= 1)
+	if (bit != 3 || interval <= 1 || !re4t::cfg->bFixEnemyPhysicsAtHigherFPS)
 		return real;
 	EmFlagHold& h = s_emFlagHold[((uintptr_t)thisPtr >> 4) & 255];
 	if ((GlobalPtr()->frameCounter_530C % interval) == 0 || h.em != thisPtr)
@@ -1093,7 +1096,7 @@ static float(__cdecl* TurnStep_orig)(float*, float*, float, float) = nullptr;
 static float __cdecl TurnStep_Hook(float* from, float* to, float yaw, float maxStep)
 {
 	const float dt = GlobalPtr()->deltaTime_70;
-	if (dt > 0.0f && dt < 1.0f && maxStep > 0.0f && maxStep < 3.0f && !IsDoorCode((uintptr_t)_ReturnAddress()))
+	if (re4t::cfg->bFixEnemyBehaviorAtHigherFPS && dt > 0.0f && dt < 1.0f && maxStep > 0.0f && maxStep < 3.0f && !IsDoorCode((uintptr_t)_ReturnAddress()))
 		maxStep *= dt;
 	return TurnStep_orig(from, to, yaw, maxStep);
 }
@@ -1134,7 +1137,7 @@ static float __cdecl AngleApproach_Hook(float from, float to, float maxStep)
 	const uintptr_t caller = (uintptr_t)_ReturnAddress();
 	const float result = AngleApproach_orig(from, to, maxStep);
 	const float dt = GlobalPtr()->deltaTime_70;
-	if (dt > 0.0f && dt < 1.0f && maxStep > 0.0f && maxStep < 3.0f && !IsDoorCode(caller))
+	if (re4t::cfg->bFixEnemyBehaviorAtHigherFPS && dt > 0.0f && dt < 1.0f && maxStep > 0.0f && maxStep < 3.0f && !IsDoorCode(caller))
 		return result * dt;
 	return result;
 }

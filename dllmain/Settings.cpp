@@ -248,6 +248,8 @@ void ReadSettingsIni(std::wstring ini_path, setType type)
 		re4t::cfg->bReplaceFramelimiter = ini.getBool("FRAME RATE", "ReplaceFramelimiter", re4t::cfg->bReplaceFramelimiter);
 		re4t::cfg->bFixBinocularZoomSpeed = ini.getBool("FRAME RATE", "FixBinocularZoomSpeed", re4t::cfg->bFixBinocularZoomSpeed);
 		re4t::cfg->bFixSoundRepeat = ini.getBool("FRAME RATE", "FixSoundRepeat", re4t::cfg->bFixSoundRepeat);
+		re4t::cfg->bFixEnemyPhysicsAtHigherFPS = ini.getBool("FRAME RATE", "FixEnemyPhysicsAtHigherFPS", re4t::cfg->bFixEnemyPhysicsAtHigherFPS);
+		re4t::cfg->bFixEnemyBehaviorAtHigherFPS = ini.getBool("FRAME RATE", "FixEnemyBehaviorAtHigherFPS", re4t::cfg->bFixEnemyBehaviorAtHigherFPS);
 		re4t::cfg->iFrameRateOverride = ini.getInt("FRAME RATE", "FrameRateOverride", re4t::cfg->iFrameRateOverride);
 		if (re4t::cfg->iFrameRateOverride != 30 && re4t::cfg->iFrameRateOverride != 60 && re4t::cfg->iFrameRateOverride != 120)
 			re4t::cfg->iFrameRateOverride = 0;
@@ -701,6 +703,8 @@ void re4t_cfg::WriteSettings(bool trainerOnly)
 		ini.setBool("FRAME RATE", "ReplaceFramelimiter", re4t::cfg->bReplaceFramelimiter);
 		ini.setBool("FRAME RATE", "FixBinocularZoomSpeed", re4t::cfg->bFixBinocularZoomSpeed);
 		ini.setBool("FRAME RATE", "FixSoundRepeat", re4t::cfg->bFixSoundRepeat);
+		ini.setBool("FRAME RATE", "FixEnemyPhysicsAtHigherFPS", re4t::cfg->bFixEnemyPhysicsAtHigherFPS);
+		ini.setBool("FRAME RATE", "FixEnemyBehaviorAtHigherFPS", re4t::cfg->bFixEnemyBehaviorAtHigherFPS);
 		ini.setInt("FRAME RATE", "FrameRateOverride", re4t::cfg->iFrameRateOverride);
 		ini.setBool("FRAME RATE", "MultithreadFix", re4t::cfg->bMultithreadFix);
 		ini.setBool("FRAME RATE", "PrecacheModels", re4t::cfg->bPrecacheModels);
@@ -1058,6 +1062,8 @@ void re4t_cfg::LogSettings()
 	spd::log()->info("| {:<30} | {:>15} |", "EnableFastMath", re4t::cfg->bEnableFastMath ? "true" : "false");
 	spd::log()->info("| {:<30} | {:>15} |", "FixBinocularZoomSpeed", re4t::cfg->bFixBinocularZoomSpeed ? "true" : "false");
 	spd::log()->info("| {:<30} | {:>15} |", "FixSoundRepeat", re4t::cfg->bFixSoundRepeat ? "true" : "false");
+	spd::log()->info("| {:<30} | {:>15} |", "FixEnemyPhysicsAtHigherFPS", re4t::cfg->bFixEnemyPhysicsAtHigherFPS ? "true" : "false");
+	spd::log()->info("| {:<30} | {:>15} |", "FixEnemyBehaviorAtHigherFPS", re4t::cfg->bFixEnemyBehaviorAtHigherFPS ? "true" : "false");
 	spd::log()->info("| {:<30} | {:>15} |", "FrameRateOverride", re4t::cfg->iFrameRateOverride);
 	spd::log()->info("| {:<30} | {:>15} |", "ReplaceFramelimiter", re4t::cfg->bReplaceFramelimiter ? "true" : "false");
 	spd::log()->info("| {:<30} | {:>15} |", "MultithreadFix", re4t::cfg->bMultithreadFix ? "true" : "false");
