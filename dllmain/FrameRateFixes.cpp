@@ -855,19 +855,79 @@ static void CorpseSinkFix()
 // and 120 FPS bodies and ragdolls slide down slopes 4x to 16x too far. Run it once per 30 FPS step like the game does at 30.
 static void(__fastcall* EmSlopeMove_orig)(void* thisPtr, void* edx) = nullptr;
 
+// The slope step is computed once per 30 FPS step, but applied in equal parts over every tick of that step, otherwise bodies
+// jump forward once every few ticks while their limbs lag behind (visible as flicker above 30 FPS).
+struct EmSlopePending
+{
+	void* em;
+	float d[3];
+	int left;
+};
+static EmSlopePending s_emSlopePending[256];
+
+
+static EmSlopePending& EmSlopePendingFor(void* em)
+{
+	return s_emSlopePending[((uintptr_t)em >> 4) & 255];
+}
+
+
 static void __fastcall EmSlopeMove_Hook(void* thisPtr, void* edx)
 {
 	const int interval = CurrentFrameRate() / 30;
 	if (interval > 1 && (GlobalPtr()->frameCounter_530C % interval) != 0)
+	{
+		// Not a 30 FPS step. The routine also tilts the body's rotation matrix to the slope, and that matrix is rebuilt from the body
+		// angle every tick, so skipping the call makes the pose (joints, limbs) pop between tilted and not tilted every few ticks.
+		// Run it anyway so the tilt is applied every tick, then put back everything it moves or smooths (position, slide values, timer).
+		uint8_t* b = (uint8_t*)thisPtr;
+		uint8_t pos[12], slide[24], smooth754[4], timer[16];
+		memcpy(pos, b + 0x94, sizeof(pos));
+		memcpy(slide, b + 0x2c0, sizeof(slide));
+		memcpy(smooth754, b + 0x754, sizeof(smooth754));
+		memcpy(timer, b + 0x798, sizeof(timer));
+		EmSlopeMove_orig(thisPtr, edx);
+		memcpy(b + 0x94, pos, sizeof(pos));
+		memcpy(b + 0x2c0, slide, sizeof(slide));
+		// +0x468 (the slope tilt smoothing) is left running every tick like the game does: it ramps for a few ticks and is pulled back
+		// on the 30 FPS step, and the limbs follow that ramp smoothly. Holding it constant makes the legs jitter.
+		memcpy(b + 0x754, smooth754, sizeof(smooth754));
+		memcpy(b + 0x798, timer, sizeof(timer));
+
+		EmSlopePending& pend = EmSlopePendingFor(thisPtr);
+		if (pend.em == thisPtr && pend.left > 0)
+		{
+			float* p = (float*)(b + 0x94);
+			p[0] += pend.d[0]; p[1] += pend.d[1]; p[2] += pend.d[2];
+			pend.left--;
+		}
 		return;
+	}
 
 	// The routine counts a timer down by deltaTime_70 on every call (the slide stops when the timer reaches 0). Since it now runs only
 	// once per 30 FPS step, give it the whole step as its delta time, or the timer runs 2x/4x too slowly and bodies slide too long.
 	const float savedDelta = GlobalPtr()->deltaTime_70;
 	if (interval > 1)
 		GlobalPtr()->deltaTime_70 = savedDelta * interval;
+	float p0[3];
+	memcpy(p0, (uint8_t*)thisPtr + 0x94, sizeof(p0));
 	EmSlopeMove_orig(thisPtr, edx);
 	GlobalPtr()->deltaTime_70 = savedDelta;
+
+	if (interval > 1)
+	{
+		// keep only the first part of the step now, the rest follows on the next ticks
+		float* p = (float*)((uint8_t*)thisPtr + 0x94);
+		EmSlopePending& pend = EmSlopePendingFor(thisPtr);
+		pend.em = thisPtr;
+		pend.left = interval - 1;
+		for (int i = 0; i < 3; i++)
+		{
+			pend.d[i] = (p[i] - p0[i]) / interval;
+			p[i] = p0[i] + pend.d[i];
+		}
+	}
+
 }
 
 static void EmSlopeMoveFix()
@@ -884,6 +944,44 @@ static void EmSlopeMoveFix()
 	EmSlopeMove_orig = (void(__fastcall*)(void*, void*))injector::GetBranchDestination(call).as_int();
 	InjectHook(call, EmSlopeMove_Hook, HookType::Call);
 	spd::log()->info("{} -> enemy slope physics runs once per 30 FPS step", __FUNCTION__);
+}
+
+// Enemy flag bit 3 (+0x3CC) makes the part-to-floor clamp (0x64AFB0, test at 0x64B074) skip its floor step. The flag is rebuilt every
+// enemy update from the animation position, and at 60/120 FPS the update also sees the in-between animation positions, so the answer
+// flipped within one 30 FPS step: the legs jumped to the floor on some ticks and not on others. Evaluate the test on 30 FPS steps
+// only and give the same answer to the ticks in between.
+static int(__fastcall* EmFlagTest_orig)(void*, void*, int) = nullptr;
+struct EmFlagHold { void* em; int value; };
+static EmFlagHold s_emFlagHold[256];
+
+static int __fastcall EmFlagTest_Hook(void* thisPtr, void* edx, int bit)
+{
+	const int real = EmFlagTest_orig(thisPtr, edx, bit);
+	const int interval = CurrentFrameRate() / 30;
+	if (bit != 3 || interval <= 1)
+		return real;
+	EmFlagHold& h = s_emFlagHold[((uintptr_t)thisPtr >> 4) & 255];
+	if ((GlobalPtr()->frameCounter_530C % interval) == 0 || h.em != thisPtr)
+	{
+		h.em = thisPtr;
+		h.value = real;
+		return real;
+	}
+	return h.value;
+}
+
+static void EmFloorClampGateFix()
+{
+	auto pat = hook::pattern("6A 03 8B CA E8 ? ? ? ? 85 C0 74");
+	if (pat.size() != 1)
+	{
+		spd::log()->info("{} -> pattern matches: {}, not applied", __FUNCTION__, pat.size());
+		return;
+	}
+	uint8_t* call = pat.get(0).get<uint8_t>(4);
+	EmFlagTest_orig = (int(__fastcall*)(void*, void*, int))injector::GetBranchDestination(call).as_int();
+	InjectHook(call, EmFlagTest_Hook, HookType::Call);
+	spd::log()->info("{} -> enemy floor clamp gate only changes on 30 FPS steps", __FUNCTION__);
 }
 
 void re4t::init::FrameRateFixes()
@@ -2501,6 +2599,7 @@ void re4t::init::FrameRateFixes()
 
 	CorpseSinkFix();
 	EmSlopeMoveFix();
+	EmFloorClampGateFix();
 	HitSoundOnce_Install();
 	AnimEventRepeatFix(); // replaces the old SeConsume_Install() sound filter
 	DoorSpeedFix();
