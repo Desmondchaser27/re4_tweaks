@@ -657,6 +657,24 @@ struct DoorTimerInit
 	}
 };
 
+// The player's slow door push (routine 4.0.1, run by the door code) counts a 45 tick window (0x428 on the player) in which the
+// action button cancels the push into a kick. At 30 FPS that is nearly the whole push animation, but the window was not scaled,
+// so at 60/120 FPS it only covered the first half/quarter of the animation.
+struct DoorPushCancelWindow
+{
+	void operator()(injector::reg_pack& regs)
+	{
+		int ticks = 0x2D;
+		if (re4t::cfg->bFixMovingGeometrySpeed)
+		{
+			float dt = GlobalPtr()->deltaTime_70;
+			if (dt > 0.0f)
+				ticks = int(float(ticks) / dt + 0.5f);
+		}
+		*(int*)(regs.edi + 0x428) = ticks;
+	}
+};
+
 template<typename Hook>
 static int DoorHookAll(const char* pat, size_t len, uintptr_t lo, uintptr_t hi)
 {
@@ -704,6 +722,7 @@ static void DoorSpeedFix()
 	nTimer += DoorHookAll<DoorTimerInit<0x40C, 7>>("C7 86 0C 04 00 00 07 00 00 00", 10, lo, hi);
 	nTimer += DoorHookAll<DoorTimerInit<0x40C, 2>>("C7 86 0C 04 00 00 02 00 00 00", 10, lo, hi);
 	nTimer += DoorHookAll<DoorTimerInit<0x410, 1>>("C7 86 10 04 00 00 01 00 00 00", 10, lo, hi);
+	nTimer += DoorHookAll<DoorPushCancelWindow>("C7 87 28 04 00 00 2D 00 00 00", 10, lo, hi);
 
 	spd::log()->info("{} -> door speed fix applied ({} swing steps, {} eases, {} timers)", __FUNCTION__, nStep, nEase, nTimer);
 }
