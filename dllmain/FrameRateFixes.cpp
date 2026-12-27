@@ -984,6 +984,85 @@ static void EmFloorClampGateFix()
 	spd::log()->info("{} -> enemy floor clamp gate only changes on 30 FPS steps", __FUNCTION__);
 }
 
+// The door routines (about 0x5C4F80 - 0x5CC400) already have their own deltaTime scaling (DoorSpeedFix), do not scale them twice.
+static bool IsDoorCode(uintptr_t addr)
+{
+	return addr >= 0x5C0000 && addr < 0x5D0000;
+}
+
+// Shared "turn towards a target" helper (0x6CF8C0, cdecl: from position, to position, current yaw, maximum step; returns the yaw change
+// limited to +-maximum step). Enemies and NPCs call it once per tick with a fixed maximum step (pi/32 and others), so they turned
+// 2x/4x faster at 60/120 FPS. Scale the step by deltaTime. A limit of pi or more means "no limit" (the caller wants the angle), keep those.
+static float(__cdecl* TurnStep_orig)(float*, float*, float, float) = nullptr;
+
+static float __cdecl TurnStep_Hook(float* from, float* to, float yaw, float maxStep)
+{
+	const float dt = GlobalPtr()->deltaTime_70;
+	if (dt > 0.0f && dt < 1.0f && maxStep > 0.0f && maxStep < 3.0f && !IsDoorCode((uintptr_t)_ReturnAddress()))
+		maxStep *= dt;
+	return TurnStep_orig(from, to, yaw, maxStep);
+}
+
+static void TurnStepFix()
+{
+	// the tail is what tells it apart from the two similar helpers right before it; the function starts 0x3F bytes earlier
+	auto pat = hook::pattern("D8 65 10 D9 5D 0C D9 45 0C D9 1C 24 E8 ? ? ? ? D9 5D 0C 83 C4 04 D9 EE");
+	if (pat.size() != 1)
+	{
+		spd::log()->info("{} -> pattern matches: {}, not applied", __FUNCTION__, pat.size());
+		return;
+	}
+	uint8_t* func = pat.get(0).get<uint8_t>(0) - 0x3F;
+	if (memcmp(func, "\x55\x8B\xEC\x8B\x45\x0C", 6) != 0)
+	{
+		spd::log()->info("{} -> unexpected function start, not applied", __FUNCTION__);
+		return;
+	}
+	// trampoline: the first 6 bytes (push ebp / mov ebp,esp / mov eax,[ebp+0Ch]) and a jump back into the function
+	uint8_t* tramp = (uint8_t*)VirtualAlloc(nullptr, 32, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+	memcpy(tramp, func, 6);
+	tramp[6] = 0xE9;
+	*(int32_t*)(tramp + 7) = (int32_t)((func + 6) - (tramp + 11));
+	TurnStep_orig = (float(__cdecl*)(float*, float*, float, float))tramp;
+	injector::MakeJMP(func, TurnStep_Hook);
+	spd::log()->info("{} -> enemy/NPC turn step scaled by deltaTime", __FUNCTION__);
+}
+
+// Angle approach helper (0x6CF990, cdecl: from, to, maximum; returns the wrapped difference limited to +-maximum). Enemies use it with
+// from = 0 once per tick on a difference they already multiplied by 0.3 and with a fixed maximum (pi/20 for the approach turn), then add
+// the result to their yaw: an eased turn that closes 30% of the gap each tick, so it ran 4x too fast at 120 FPS. Scale the result by
+// deltaTime. A maximum of pi or more means the caller only wants the wrapped angle, keep those.
+static float(__cdecl* AngleApproach_orig)(float, float, float) = nullptr;
+
+static float __cdecl AngleApproach_Hook(float from, float to, float maxStep)
+{
+	const uintptr_t caller = (uintptr_t)_ReturnAddress();
+	const float result = AngleApproach_orig(from, to, maxStep);
+	const float dt = GlobalPtr()->deltaTime_70;
+	if (dt > 0.0f && dt < 1.0f && maxStep > 0.0f && maxStep < 3.0f && !IsDoorCode(caller))
+		return result * dt;
+	return result;
+}
+
+static void AngleApproachFix()
+{
+	auto pat = hook::pattern("55 8B EC D9 45 0C D8 65 08 D9 5D 0C D9 EE D9 45 0C D8 D1 DF E0 DD D9 D9 05 ? ? ? ? F6 C4 05");
+	if (pat.size() != 1)
+	{
+		spd::log()->info("{} -> pattern matches: {}, not applied", __FUNCTION__, pat.size());
+		return;
+	}
+	uint8_t* func = pat.get(0).get<uint8_t>(0);
+	// trampoline: the first 6 bytes (push ebp / mov ebp,esp / fld [ebp+0Ch]) and a jump back into the function
+	uint8_t* tramp = (uint8_t*)VirtualAlloc(nullptr, 32, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+	memcpy(tramp, func, 6);
+	tramp[6] = 0xE9;
+	*(int32_t*)(tramp + 7) = (int32_t)((func + 6) - (tramp + 11));
+	AngleApproach_orig = (float(__cdecl*)(float, float, float))tramp;
+	injector::MakeJMP(func, AngleApproach_Hook);
+	spd::log()->info("{} -> enemy eased turn scaled by deltaTime", __FUNCTION__);
+}
+
 void re4t::init::FrameRateFixes()
 {
 	// Fix the speed of falling items
@@ -2600,6 +2679,8 @@ void re4t::init::FrameRateFixes()
 	CorpseSinkFix();
 	EmSlopeMoveFix();
 	EmFloorClampGateFix();
+	TurnStepFix();
+	AngleApproachFix();
 	HitSoundOnce_Install();
 	AnimEventRepeatFix(); // replaces the old SeConsume_Install() sound filter
 	DoorSpeedFix();
