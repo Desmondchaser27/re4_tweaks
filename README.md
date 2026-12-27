@@ -142,6 +142,58 @@ Options can be configured either by manually editing dinput8.ini, or by pressing
 
 **If you use Raz0r's "Ultimate Trainer Companion"**, you will notice both mods use the same "dinput8" name. In this case, for them to work together, rename re4_tweaks's files to either "winmm" or "xinput1_3".
 
+### Build
+
+#### Windows
+
+Open `re4_tweaks.sln` in Visual Studio and build the **Release | Win32** configuration. The result is `dinput8.dll`, which goes in the game's `Bin32` folder (see Installation).
+
+#### Linux
+
+On Linux the DLL is built with the real Microsoft compiler (MSVC) running under Wine. Everything needed lives in the [`linux-env`](linux-env) folder, and nothing is installed outside the repository (apart from the packages below).
+
+**1. Install the requirements** with your package manager: `git`, `python3`, `wine`, `ninja`, `cabextract` or `7zip`, `llvm` (for `llvm-rc`) and `rust`/`cargo` (only needed to install `xwin` if you don't already have it). On Arch: `pacman -S git python wine ninja cabextract p7zip llvm msitools rust`.
+
+**2. Install the toolchain once:**
+
+```bash
+linux-env/setup.sh --accept-license
+```
+
+This downloads several GB from Microsoft (the Visual Studio build tools) and from the `xwin` Windows SDK mirror, so it needs `--accept-license` to confirm you accept Microsoft's license terms. It unpacks the compiler and the Windows SDK into `linux-env/` and creates a separate Wine prefix there (not your game's prefix). Those folders are git-ignored. The script can be re-run safely and skips what is already installed.
+
+**3. Build:**
+
+```bash
+linux-env/re4_build/build.sh
+```
+
+The result is `linux-env/re4_build/dinput8.dll`. A full build takes a few minutes. (If it appears to stall on the last file, `build.sh` retries by itself.)
+
+**4. Build and copy the DLL into the game:**
+
+```bash
+linux-env/re4_build/build.sh --deploy
+```
+
+The deploy step refuses to run while the game is running, and when it can't find `bio4.exe` in the game folder it tells you so.
+
+##### Using a different game folder
+
+`--deploy` copies the DLL into the game's `Bin32` folder. The default is the usual Steam location, `~/.local/share/Steam/steamapps/common/Resident Evil 4/Bin32`. If your game is somewhere else (a Steam library on another drive, Flatpak Steam, a non-Steam copy), either:
+
+* run the script with the folder in `RE4_GAME_DIR`:
+
+  ```bash
+  RE4_GAME_DIR="/path/to/Resident Evil 4/Bin32" linux-env/re4_build/build.sh --deploy
+  ```
+
+* or edit the `GAME_DIR=` line near the top of [`linux-env/re4_build/build.sh`](linux-env/re4_build/build.sh) (the lines above it explain what to put there).
+
+To build a different checkout of the repository (for example a `git worktree`), set `RE4_SRC=/path/to/checkout`.
+
+Remember that Linux users also need `WINEDLLOVERRIDES="dinput8=n,b" %command%` in the game's Steam launch options (see Installation).
+
 ### Contributions
 
 Any contributions are welcomed! For those with reverse-engineering experience, we have [an IDA database](https://github.com/emoose/re4-research/issues/1) for the latest version of the game with a huge amount of the games code labelled (based on debug symbols from GC version), has come in very useful for some of the fixes here.
