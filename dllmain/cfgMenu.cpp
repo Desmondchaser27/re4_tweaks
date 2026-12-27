@@ -1356,7 +1356,7 @@ void cfgMenuRender()
 						ImGui_ItemSeparator();
 
 						ImGui::Dummy(ImVec2(10, 10 * esHook._cur_monitor_dpi));
-						ImGui::TextWrapped("Fixes the speed of moving geometry such as: doors, passages, gates, ceilings, etc. This includes the rotating orb and sliding door puzzle in the Village Chief's house.");
+						ImGui::TextWrapped("Fixes the speed of moving geometry such as: doors, passages, gates, ceilings, etc. This includes the rotating orb and sliding door puzzle and the falling well lid in the Village Chief's house.");
 					}
 
 					// FixQTE
