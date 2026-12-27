@@ -1,0 +1,22 @@
+# Toolchain installed by linux-env/setup.sh (several GB, never commit)
+/msvc/
+/msvc-cache/
+/msvc-prefix/
+/winsdk/
+
+# Cloned by setup.sh (its own git repository)
+/msvc-wine/
+
+# Build output and machine-specific files
+/re4_build/obj/
+/re4_build/gen/
+/re4_build/build.ninja
+/re4_build/*.dll
+/re4_build/*.lib
+/re4_build/*.exp
+/re4_build/saved/
+/re4_build/.ninja_*
+
+# Disassembly of the game's code and the traces made from it (copyrighted / large, regenerate locally)
+/re4_scan/bio4.asm
+/re4_scan/census/
