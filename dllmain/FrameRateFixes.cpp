@@ -261,6 +261,46 @@ static void SeAlloc_Install()
 	spd::log()->info("{} -> sound request queue hook applied", __FUNCTION__);
 }
 
+// seq is the motion sequencer embedded in an enemy at +0x1D8; true when that enemy is a Ganado in one of the obstacle climb routines.
+static bool ClimbingGanado(const uint8_t* seq)
+{
+	const uint8_t* em = seq - 0x1D8;
+	if (IsBadReadPtr(em + 0xF8, 0x10))
+		return false;
+	const uint8_t r1 = em[0xFD];
+	return em[0x100] == 0x13 && em[0xFC] == 1 && (r1 == 60 || r1 == 61 || r1 == 63 || r1 == 67);
+}
+
+// Ganado climb collision fix.
+// A Ganado climbing over an obstacle (routines 1.60 / 1.61 / 1.63 / 1.67) is carried by its animation's root motion. The world
+// collision step that runs after every tick (0x40E2A0, called from the Ganado update at 0x45B333) pushes it back out of the obstacle.
+// At 30 FPS each tick moves it about 25 units and it clears the obstacle; at 120 FPS each tick moves it a quarter as far and the
+// push-back cancels nearly all of the movement, so it never gets over (60 FPS is affected the same way, less so). While the climb
+// window is active (event flag 0x20000 in +0x4B0) skip that collision step for the enemy. 30 FPS is left exactly as it was.
+typedef void(__fastcall* GanadoCollisionFn)(void*, void*, void*, int);
+static GanadoCollisionFn GanadoCollisionOrig = nullptr;
+static void __fastcall GanadoCollisionHook(void* mgr, void* edx, void* em, int arg)
+{
+	uint8_t* b = (uint8_t*)em;
+	if (re4t::cfg->bFixMovingGeometrySpeed && GlobalPtr()->deltaTime_70 < 1.0f && em && !IsBadReadPtr(b + 0x4B0, 4) &&
+		ClimbingGanado(b + 0x1D8) && (*(uint32_t*)(b + 0x4B0) & 0x20000))
+		return;
+	GanadoCollisionOrig(mgr, edx, em, arg);
+}
+static void GanadoClimbCollisionFix()
+{
+	auto pattern = hook::pattern("6A 00 56 E8 ? ? ? ? D9 86 9C 00 00 00 51 D8 A6 18 01 00 00");
+	if (pattern.count_hint(1).empty())
+	{
+		spd::log()->info("{} -> pattern not found", __FUNCTION__);
+		return;
+	}
+	uint8_t* call = pattern.get(0).get<uint8_t>(3);
+	GanadoCollisionOrig = (GanadoCollisionFn)(call + 5 + *(int32_t*)(call + 1));
+	injector::MakeCALL(call, GanadoCollisionHook, true);
+	spd::log()->info("{} -> Ganado climb collision skipped while climbing above 30 FPS", __FUNCTION__);
+}
+
 // Animation event repeat fix.
 // The animation sequencer (0x65FC30) copies the current key's entry (+0xAC, includes the event id byte that footsteps, door
 // kicks, hay pickups, enemy swings etc. consume and clear) into +0xB0 on EVERY tick. At 30 FPS the key changes every tick, so
@@ -320,7 +360,11 @@ static void AnimEventRepeatFix()
 			{
 				// Keep the position updating but don't re-arm the event. The event bits are cleared, not left as they were:
 				// some consumers (item pickups, etc.) never clear them, so stale bits would keep playing their sound every tick.
-				*(uint32_t*)(seq + 0xB0) = pos;
+				// Exception: event 0x0400 on a Ganado that is climbing over an obstacle (routines 1.60 / 1.61 / 1.63 / 1.67) is not a
+				// one-shot sound but a state flag that has to stay set on every tick of its window (GanadoClimbCollisionFix reads it),
+				// so it is kept.
+				const uint32_t keep = (events & 0x0400) && ClimbingGanado(seq) ? 0x0400u : 0u;
+				*(uint32_t*)(seq + 0xB0) = pos | (keep << 16);
 				return;
 			}
 
@@ -2732,6 +2776,7 @@ void re4t::init::FrameRateFixes()
 	AngleApproachFix();
 	HitSoundOnce_Install();
 	AnimEventRepeatFix(); // replaces the old SeConsume_Install() sound filter
+	GanadoClimbCollisionFix();
 	DoorSpeedFix();
 	ThrownSpinFix();
 
