@@ -691,6 +691,36 @@ static int DoorHookAll(const char* pat, size_t len, uintptr_t lo, uintptr_t hi)
 	return n;
 }
 
+// Thrown axes and similar (em 0x52): while the object flies, its orientation matrix is rotated by a fixed angle of 2*pi/10 (36 degrees)
+// every tick, which is a spin of 3 turns per second at 30 FPS. The angle is read from a shared constant, so the three spin routines
+// (0x5E1E36, 0x66FD35, 0x6FC1FC) are pointed at a variable that holds the angle scaled by the frame time instead.
+static float s_thrownSpinStep = 0.62831855f;
+
+void ThrownSpinFix_Update()
+{
+	if (!re4t::cfg->bFixMovingGeometrySpeed)
+		return;
+	const float dt = GlobalPtr()->deltaTime_70;
+	s_thrownSpinStep = dt > 0.0f ? 0.62831855f * dt : 0.62831855f;
+}
+
+static void ThrownSpinFix()
+{
+	// call to the axis-angle helper, then "flds <2*pi/10>; addl $8, %esp" in the spin routine
+	auto pattern = hook::pattern("E8 ? ? ? ? D9 05 10 F5 B0 00 83 C4 08 8D");
+	if (pattern.size() != 3)
+	{
+		spd::log()->info("{} -> pattern matches: {} / 3, not applied", __FUNCTION__, pattern.size());
+		return;
+	}
+	for (size_t i = 0; i < pattern.size(); i++)
+	{
+		uint8_t* addr = pattern.get(i).get<uint8_t>(7);
+		injector::WriteMemory<uint32_t>(addr, (uint32_t)&s_thrownSpinStep, true);
+	}
+	spd::log()->info("{} -> thrown object spin step scaled by frame time (3 sites)", __FUNCTION__);
+}
+
 static void DoorSpeedFix()
 {
 	// Anchor: the swing's pi/7 step load. The door routines span about 0x5C4F80 - 0x5CC400, with this at 0x5CAC38
@@ -2703,6 +2733,7 @@ void re4t::init::FrameRateFixes()
 	HitSoundOnce_Install();
 	AnimEventRepeatFix(); // replaces the old SeConsume_Install() sound filter
 	DoorSpeedFix();
+	ThrownSpinFix();
 
 	if (re4t::cfg->bVerboseLog)
 	{
