@@ -1,3 +1,4 @@
+#include <limits>
 #include <cmath>
 #include <iostream>
 #include "dllmain.h"
@@ -853,6 +854,86 @@ static void PuzzleDoorFix()
 		s_puzzleOrbStepImm[i] = orbFn + 50;
 		s_puzzleOrbOrig[i] = PuzzleHookFunction(orbFn, orbHooks[i]);
 		spd::log()->info("{} -> insignia puzzle copy {}: slide {:p}, orb {:p} scaled by frame time", __FUNCTION__, i, (void*)slideFn, (void*)orbFn);
+	}
+}
+
+// Chief's House well lid. Shooting the board that props up the lid starts a scripted task (function 0x8CD7F0, two copies like the puzzle) that moves the lid
+// one step, calls the game's wait(1) and repeats: a growing angle step, then a short bounce. The game's wait(1) means "until the next tick" at any
+// frame rate (the timer for 1 is 0.00001, while longer waits count down with the frame time), so at 120 FPS the whole fall took a quarter of the time and
+// the bounce was lost. The wait calls of the animation are redirected to a version that waits once per 1/dt ticks and, so the lid does not move at 30 Hz,
+// blends the lid's angle from the previous step to the new one over those ticks (the script reads the angle back, so each step ends on the exact value).
+typedef void(__cdecl* WaitFn)(int);
+typedef uint8_t*(__cdecl* GetObjFn)(int);
+static WaitFn s_wellLidWait = nullptr;
+static GetObjFn s_wellLidGetObj = nullptr;
+static uint32_t s_wellLidFinalRet[2] = {};
+static float s_wellLidPrev = std::numeric_limits<float>::quiet_NaN();
+static void __cdecl WellLidWait_Hook(int n)
+{
+	const uint32_t ret = *(uint32_t*)_AddressOfReturnAddress();
+	const bool final = ret == s_wellLidFinalRet[0] || ret == s_wellLidFinalRet[1];
+	const float dt = GlobalPtr()->deltaTime_70;
+	int ticks = 1;
+	if (re4t::cfg->bFixMovingGeometrySpeed && n == 1 && dt > 0.0f && dt < 1.0f)
+		ticks = std::max(1, (int)std::floor(1.0f / dt + 0.5f));
+	float* ang = nullptr;
+	if (ticks > 1 && s_wellLidGetObj)
+	{
+		uint8_t* obj = s_wellLidGetObj(0x30); // the lid (its first child part holds the angle the script changes)
+		uint8_t* part = obj ? *(uint8_t**)(obj + 0xF4) : nullptr;
+		if (part)
+			ang = (float*)(part + 0xA8);
+	}
+	if (!ang)
+	{
+		for (int i = 0; i < ticks; i++)
+			s_wellLidWait(n);
+		s_wellLidPrev = std::numeric_limits<float>::quiet_NaN();
+		return;
+	}
+	const float a1 = *ang;
+	const float a0 = std::isnan(s_wellLidPrev) ? a1 : s_wellLidPrev;
+	for (int i = 1; i <= ticks; i++)
+	{
+		*ang = a0 + (a1 - a0) * (float)i / (float)ticks;
+		s_wellLidWait(n);
+	}
+	s_wellLidPrev = final ? std::numeric_limits<float>::quiet_NaN() : a1;
+}
+
+static void WellLidFix()
+{
+	auto lid = hook::pattern("55 8B EC 83 EC 08 53 56 57 6A 31 E8 ? ? ? ? 6A 30 8B F8 E8 ? ? ? ? 8B F0 B8 20 00 00 00");
+	if (lid.size() < 1 || lid.size() > 2)
+	{
+		spd::log()->info("{} -> pattern matches: {} (expected 1 or 2), not applied", __FUNCTION__, lid.size());
+		return;
+	}
+	// the wait calls of the animation, as offsets from the start of the function (after the first wait loop that only waits for the trigger)
+	static const int kWaitSites[] = { 0x16B, 0x227, 0x24E, 0x273, 0x298 };
+	for (size_t c = 0; c < lid.size(); c++)
+	{
+		uint8_t* fn = lid.get(c).get<uint8_t>(0);
+		uint32_t dest = 0;
+		bool ok = fn[20] == 0xE8;
+		for (int off : kWaitSites)
+		{
+			if (!ok || fn[off] != 0xE8) { ok = false; break; }
+			const uint32_t d = (uint32_t)injector::GetBranchDestination(fn + off).as_int();
+			if (!dest) dest = d;
+			else if (d != dest) { ok = false; break; }
+		}
+		if (!ok)
+		{
+			spd::log()->info("{} -> copy {} at {:p}: unexpected wait call sites, not applied", __FUNCTION__, c, (void*)fn);
+			continue;
+		}
+		s_wellLidWait = (WaitFn)dest;
+		s_wellLidGetObj = (GetObjFn)injector::GetBranchDestination(fn + 20).as_int();
+		s_wellLidFinalRet[c] = (uint32_t)(fn + 0x298 + 5);
+		for (int off : kWaitSites)
+			injector::MakeCALL(fn + off, WellLidWait_Hook, true);
+		spd::log()->info("{} -> well lid copy {}: {:p}, waits scaled by frame time", __FUNCTION__, c, (void*)fn);
 	}
 }
 
@@ -2876,6 +2957,7 @@ void re4t::init::FrameRateFixes()
 	DoorSpeedFix();
 	ThrownSpinFix();
 	PuzzleDoorFix();
+	WellLidFix();
 
 	if (re4t::cfg->bVerboseLog)
 	{
