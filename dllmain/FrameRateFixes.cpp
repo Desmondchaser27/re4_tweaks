@@ -765,6 +765,97 @@ static void ThrownSpinFix()
 	spd::log()->info("{} -> thrown object spin step scaled by frame time (3 sites)", __FUNCTION__);
 }
 
+// Insignia puzzle in the Village Chief's house (the rotating orb, and the sliding door that opens once it is solved). Both are driven by a small
+// per-tick state machine that never looks at the frame time:
+//   - the door slide (function at 0x8CDF70) subtracts 2000/90 from the X position of four door parts every tick, for 91 ticks (3 seconds at 30 FPS);
+//   - the orb turn (function at 0x8CE700) adds 4 degrees to its angle every tick until 90 degrees (about 0.75 seconds at 30 FPS).
+// At 120 FPS both ran four times too fast. The slide step is a shared double constant, so the instruction reading it is pointed at a variable holding
+// the step scaled by the frame time, and the tick counter is advanced only once per 1/dt ticks (the game adds one right after the hook, so the hook
+// takes one back on the ticks that must not count). The orb's "+4 degrees" is an 8-bit immediate that is rewritten to 4 * dt (2 at 60 FPS, 1 at 120 FPS).
+// The executable contains two copies of this puzzle code (0x8CDF70 / 0x8CE700 and 0x99AC50 / 0x99B1F0); both are patched.
+static const double kPuzzleSlideStep = 22.22222137451172;
+static const int kPuzzleCopies = 2;
+static double s_puzzleSlideStep[kPuzzleCopies] = { kPuzzleSlideStep, kPuzzleSlideStep };
+static uint32_t s_puzzleStatePtrAddr[kPuzzleCopies] = {}; // address of the pointer to the puzzle state block (byte +1 = state, dword +0x10 = slide tick counter)
+static uint8_t* s_puzzleOrbStepImm[kPuzzleCopies] = {};
+typedef void(__cdecl* PuzzleFn)();
+static PuzzleFn s_puzzleSlideOrig[kPuzzleCopies] = {};
+static PuzzleFn s_puzzleOrbOrig[kPuzzleCopies] = {};
+
+template <int N>
+static void __cdecl PuzzleSlide_Hook()
+{
+	static float phase = 0.0f;
+	const float dt = GlobalPtr()->deltaTime_70;
+	uint8_t* state = s_puzzleStatePtrAddr[N] ? *(uint8_t**)s_puzzleStatePtrAddr[N] : nullptr;
+	if (re4t::cfg->bFixMovingGeometrySpeed && dt > 0.0f && dt < 1.0f && state && state[1] == 1)
+	{
+		s_puzzleSlideStep[N] = kPuzzleSlideStep * dt;
+		const float prev = phase;
+		phase += dt;
+		if (std::floor(phase) <= std::floor(prev))
+			*(int32_t*)(state + 0x10) -= 1;
+	}
+	else
+	{
+		s_puzzleSlideStep[N] = kPuzzleSlideStep;
+		phase = 0.0f;
+	}
+	s_puzzleSlideOrig[N]();
+}
+
+template <int N>
+static void __cdecl PuzzleOrb_Hook()
+{
+	const float dt = GlobalPtr()->deltaTime_70;
+	uint8_t step = 4;
+	if (re4t::cfg->bFixMovingGeometrySpeed && dt > 0.0f && dt < 1.0f)
+		step = (uint8_t)std::max(1.0f, std::floor(4.0f * dt + 0.5f));
+	if (*s_puzzleOrbStepImm[N] != step)
+		injector::WriteMemory<uint8_t>(s_puzzleOrbStepImm[N], step, true);
+	s_puzzleOrbOrig[N]();
+}
+
+static PuzzleFn PuzzleHookFunction(uint8_t* func, PuzzleFn hook)
+{
+	// the first 6 bytes (push ebp; mov ebp, esp; sub esp, imm8) hold no relative offsets, so they can be copied as they are
+	uint8_t* tramp = (uint8_t*)VirtualAlloc(nullptr, 16, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+	if (!tramp)
+		return nullptr;
+	memcpy(tramp, func, 6);
+	tramp[6] = 0xE9;
+	*(int32_t*)(tramp + 7) = int32_t((func + 6) - (tramp + 11));
+	injector::MakeJMP(func, hook, true);
+	return (PuzzleFn)tramp;
+}
+
+static void PuzzleDoorFix()
+{
+	auto slide = hook::pattern("55 8B EC 83 EC 10 56 57 8B 3D ? ? ? ? 6A 20 E8 ? ? ? ? 8B F0 6A 21");
+	auto step = hook::pattern("D9 81 94 00 00 00 8B 11 DC 25 ? ? ? ? 8B 42 0C D9 99 94 00 00 00 FF D0");
+	auto orb = hook::pattern("55 8B EC 83 EC 70 A1 ? ? ? ? 33 C5 89 45 FC A1 ? ? ? ? 53 8D 58 08 0F B6 40 01 56 33 F6 2B C6 0F 84 ? ? ? ? 48 0F 85 ? ? ? ? 83 43 04 04");
+	if (slide.size() != kPuzzleCopies || step.size() != kPuzzleCopies || orb.size() != kPuzzleCopies)
+	{
+		spd::log()->info("{} -> pattern matches: slide {} / step {} / orb {} (expected {} each), not applied", __FUNCTION__, slide.size(), step.size(), orb.size(), kPuzzleCopies);
+		return;
+	}
+	// the matches come back in address order, so copy N of the slide, step and orb code belong together
+	static const PuzzleFn slideHooks[kPuzzleCopies] = { PuzzleSlide_Hook<0>, PuzzleSlide_Hook<1> };
+	static const PuzzleFn orbHooks[kPuzzleCopies] = { PuzzleOrb_Hook<0>, PuzzleOrb_Hook<1> };
+	for (int i = 0; i < kPuzzleCopies; i++)
+	{
+		uint8_t* slideFn = slide.get(i).get<uint8_t>(0);
+		s_puzzleStatePtrAddr[i] = *(uint32_t*)(slideFn + 10);
+		injector::WriteMemory<uint32_t>(step.get(i).get<uint8_t>(10), (uint32_t)&s_puzzleSlideStep[i], true);
+		s_puzzleSlideOrig[i] = PuzzleHookFunction(slideFn, slideHooks[i]);
+
+		uint8_t* orbFn = orb.get(i).get<uint8_t>(0);
+		s_puzzleOrbStepImm[i] = orbFn + 50;
+		s_puzzleOrbOrig[i] = PuzzleHookFunction(orbFn, orbHooks[i]);
+		spd::log()->info("{} -> insignia puzzle copy {}: slide {:p}, orb {:p} scaled by frame time", __FUNCTION__, i, (void*)slideFn, (void*)orbFn);
+	}
+}
+
 static void DoorSpeedFix()
 {
 	// Anchor: the swing's pi/7 step load. The door routines span about 0x5C4F80 - 0x5CC400, with this at 0x5CAC38
@@ -2784,6 +2875,7 @@ void re4t::init::FrameRateFixes()
 	GanadoClimbCollisionFix();
 	DoorSpeedFix();
 	ThrownSpinFix();
+	PuzzleDoorFix();
 
 	if (re4t::cfg->bVerboseLog)
 	{
