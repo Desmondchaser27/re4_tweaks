@@ -363,7 +363,9 @@ static void AnimEventRepeatFix()
 				// Exception: event 0x0400 on a Ganado that is climbing over an obstacle (routines 1.60 / 1.61 / 1.63 / 1.67) is not a
 				// one-shot sound but a state flag that has to stay set on every tick of its window (GanadoClimbCollisionFix reads it),
 				// so it is kept.
-				const uint32_t keep = (events & 0x0400) && ClimbingGanado(seq) ? 0x0400u : 0u;
+				const bool climbing = ClimbingGanado(seq);
+				// Event 0x4000 in the jump-down routine 1.67 is the same kind of window: while it is set the handler skips its landing check.
+				const uint32_t keep = climbing ? ((events & 0x0400) | ((seq - 0x1D8)[0xFD] == 67 ? (events & 0x4000) : 0)) : 0u;
 				*(uint32_t*)(seq + 0xB0) = pos | (keep << 16);
 				return;
 			}
