@@ -34,6 +34,14 @@ public:
 };
 assert_size(cDmgInfo, 0x1C);
 
+// Enemy knock-down (after a kick) notes. Addresses are code addresses in bio4.exe.
+// - r_no_0_FC 2 (Damage) is dispatched by the function bio4.exe+0x2B110 through a table indexed by r_no_1_FD (table at
+//   bio4.exe+0x7F2D40). r_no_1_FD 4 (function bio4.exe+0x417D0) is the launch and landing; r_no_1_FD 30 / 31 under r_no_0_FC 1 are lying
+//   and getting up.
+// - In the landing state, while bit 7 of em+0x28B (Motion_1D8.Seq_old_B0 event bit 0x8000) is clear, the root part's local height
+//   (l_mat_3C translation y, part+0x58) is multiplied by 1.5 (code at bio4.exe+0x41F76 and bio4.exe+0x42602).
+// - Many other places test the same bit and then set flags 0x1000010 in em+0x4B0.
+// - m_StatusFlag_3CC bit 3 makes the part-to-floor clamp (function bio4.exe+0x24AFB0, test at bio4.exe+0x24B074) skip its floor step.
 class cEm : public cModel
 {
 public:
@@ -75,7 +83,7 @@ public:
 	int8_t RckRno_3C8;
 	int8_t RckPad0_3C9;
 	uint8_t emunk_3CA[2];
-	uint32_t m_StatusFlag_3CC;
+	uint32_t m_StatusFlag_3CC; // bit 3: the part-to-floor clamp skips its floor step (rebuilt every update; it changes with animation event bit 0x8000)
 	uint32_t flag_3D0;
 	float Guard_r_3D4;
 	uint8_t characterNum_3D8;
