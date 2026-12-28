@@ -1399,44 +1399,6 @@ static void EmSlopeMoveFix()
 	spd::log()->info("{} -> enemy slope physics runs once per 30 FPS step", __FUNCTION__);
 }
 
-// Enemy flag bit 3 (+0x3CC) makes the part-to-floor clamp (0x64AFB0, test at 0x64B074) skip its floor step. The flag is rebuilt every
-// enemy update from the animation position, and at 60/120 FPS the update also sees the in-between animation positions, so the answer
-// flipped within one 30 FPS step: the legs jumped to the floor on some ticks and not on others. Evaluate the test on 30 FPS steps
-// only and give the same answer to the ticks in between.
-static int(__fastcall* EmFlagTest_orig)(void*, void*, int) = nullptr;
-struct EmFlagHold { void* em; int value; };
-static EmFlagHold s_emFlagHold[256];
-
-static int __fastcall EmFlagTest_Hook(void* thisPtr, void* edx, int bit)
-{
-	const int real = EmFlagTest_orig(thisPtr, edx, bit);
-	const int interval = CurrentFrameRate() / 30;
-	if (bit != 3 || interval <= 1 || !re4t::cfg->bFixEnemyPhysicsAtHigherFPS)
-		return real;
-	EmFlagHold& h = s_emFlagHold[((uintptr_t)thisPtr >> 4) & 255];
-	if ((GlobalPtr()->frameCounter_530C % interval) == 0 || h.em != thisPtr)
-	{
-		h.em = thisPtr;
-		h.value = real;
-		return real;
-	}
-	return h.value;
-}
-
-static void EmFloorClampGateFix()
-{
-	auto pat = hook::pattern("6A 03 8B CA E8 ? ? ? ? 85 C0 74");
-	if (pat.size() != 1)
-	{
-		spd::log()->info("{} -> pattern matches: {}, not applied", __FUNCTION__, pat.size());
-		return;
-	}
-	uint8_t* call = pat.get(0).get<uint8_t>(4);
-	EmFlagTest_orig = (int(__fastcall*)(void*, void*, int))injector::GetBranchDestination(call).as_int();
-	InjectHook(call, EmFlagTest_Hook, HookType::Call);
-	spd::log()->info("{} -> enemy floor clamp gate only changes on 30 FPS steps", __FUNCTION__);
-}
-
 // The door routines (about 0x5C4F80 - 0x5CC400) already have their own deltaTime scaling (DoorSpeedFix), do not scale them twice.
 static bool IsDoorCode(uintptr_t addr)
 {
@@ -3131,7 +3093,6 @@ void re4t::init::FrameRateFixes()
 
 	CorpseSinkFix();
 	EmSlopeMoveFix();
-	EmFloorClampGateFix();
 	TurnStepFix();
 	AngleApproachFix();
 	HitSoundOnce_Install();
