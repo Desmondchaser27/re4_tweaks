@@ -2,9 +2,11 @@
 #include "basic_types.h"
 #include "obj.h"
 
-// Address legend for the hex numbers in these comments (bio4.exe, virtual addresses, not offsets): 0x40xxxx-0x9Fxxxx are code (functions; the small 0x40xxxx ones are mostly
-// jump thunks to the real function); 0xB0xxxx-0xB2xxxx are read-only data (vtables, float/double constants, jump tables); 0xC0xxxx-0xC6xxxx are global variables and
-// static tables. Numbers such as 0x62914D0 or 0x63E67F0 are heap objects seen in one run and change per run. "+0x1C" style numbers are offsets inside a struct.
+// Address legend for the hex numbers in these comments: they are absolute virtual addresses in bio4.exe (the Steam 2007 / Ultimate HD exe these were read from), the
+// same numbers a debugger shows. The image base is 0x400000, so the offset from the base is address - 0x400000 (function 0x677FE0 = bio4.exe+0x277FE0); the base is
+// already included, never add it again. Windows and Wine/Proton load the exe at that base, so the numbers are the same on both. 0x40xxxx-0x9Fxxxx are code (functions; the
+// small 0x40xxxx ones are mostly jump thunks to the real function); 0xB0xxxx-0xB2xxxx are read-only data (vtables, float/double constants, jump tables); 0xC0xxxx-0xC6xxxx are
+// global variables and static tables. Numbers such as 0x62914D0 or 0x63E67F0 are heap objects seen in one run and change per run. "+0x1C" style numbers are offsets inside a struct.
 // "Etc" objects: props, effects and scripted scene objects created by the factory function 0x664D40
 // (thiscall: ecx = table, args = (param, etcId); etcId 0..0x43, ids with no class fall to the default case at code address 0x66500F).
 // All the classes share the base constructor function 0x6632B0 (reached through the thunk 0x4089A9); its vtable (read-only data) is at 0xB1B794.

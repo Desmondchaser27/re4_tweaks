@@ -16,9 +16,11 @@ typedef BOOL(__fastcall* cPlayer__subScrCheck_Fn)(cPlayer* thisptr, void* unused
 extern cPlayer__subScrCheck_Fn cPlayer__subScrCheck;
 
 // cPlayer (Leon and the other player characters) notes. Estimates unless marked confirmed.
-// Address legend for the hex numbers in these comments (bio4.exe, virtual addresses, not offsets): 0x40xxxx-0x9Fxxxx are code (functions; the small 0x40xxxx ones are mostly
-// jump thunks to the real function); 0xB0xxxx-0xB2xxxx are read-only data (vtables, float/double constants, jump tables); 0xC0xxxx-0xC6xxxx are global variables and
-// static tables. Numbers such as 0x62914D0 or 0x63E67F0 are heap objects seen in one run and change per run. "+0x1C" style numbers are offsets inside a struct.
+// Address legend for the hex numbers in these comments: they are absolute virtual addresses in bio4.exe (the Steam 2007 / Ultimate HD exe these were read from), the
+// same numbers a debugger shows. The image base is 0x400000, so the offset from the base is address - 0x400000 (function 0x677FE0 = bio4.exe+0x277FE0); the base is
+// already included, never add it again. Windows and Wine/Proton load the exe at that base, so the numbers are the same on both. 0x40xxxx-0x9Fxxxx are code (functions; the
+// small 0x40xxxx ones are mostly jump thunks to the real function); 0xB0xxxx-0xB2xxxx are read-only data (vtables, float/double constants, jump tables); 0xC0xxxx-0xC6xxxx are
+// global variables and static tables. Numbers such as 0x62914D0 or 0x63E67F0 are heap objects seen in one run and change per run. "+0x1C" style numbers are offsets inside a struct.
 // - The game's player pointer is a global variable (in the game's data at 0xC537D4) that holds the cPlayer*; PlayerPtr() reads it.
 // - vtable (a table of function pointers in read-only data) at 0xB26404: slot 4 (move/update per tick) function 0x40E20A -> thunk -> function 0x763DE0 (confirmed address, size 1245 bytes, estimate of the role);
 //   slot 21 (motion update) function 0x40274D -> function 0x754330 -> thunk 0x40889B -> function 0x680570 (model update; it uses the three CLOTH_INFO global structs at 0xC62E98 / 0xC63198 / 0xC62F58).
