@@ -262,14 +262,14 @@ static void SeAlloc_Install()
 	spd::log()->info("{} -> sound request queue hook applied", __FUNCTION__);
 }
 
-// seq is the motion sequencer embedded in an enemy at +0x1D8; true when that enemy is a Ganado in one of the obstacle climb routines.
+// seq is the motion sequencer embedded in an enemy at +0x1D8; true when that enemy is a Ganado in one of the obstacle climb or jump routines.
 static bool ClimbingGanado(const uint8_t* seq)
 {
 	const uint8_t* em = seq - 0x1D8;
 	if (IsBadReadPtr(em + 0xF8, 0x10))
 		return false;
 	const uint8_t r1 = em[0xFD];
-	return em[0x100] == 0x13 && em[0xFC] == 1 && (r1 == 60 || r1 == 61 || r1 == 63 || r1 == 67);
+	return IsGanado(em[0x100]) && em[0xFC] == 1 && (r1 == 60 || r1 == 61 || r1 == 63 || r1 == 67 || r1 == 68);
 }
 
 // Ganado climb collision fix.
@@ -391,17 +391,12 @@ static void AnimEventRepeatFix()
 
 			if (sameEventStillActive)
 			{
-				// Keep the position updating but don't re-arm the event. The event bits are cleared, not left as they were:
-				// some consumers (item pickups, etc.) never clear them, so stale bits would keep playing their sound every tick.
-				// Exception: event 0x0400 on a Ganado that is climbing over an obstacle (routines 1.60 / 1.61 / 1.63 / 1.67) is not a
-				// one-shot sound but a state flag that has to stay set on every tick of its window (GanadoClimbCollisionFix reads it),
-				// so it is kept.
-				const bool climbing = re4t::cfg->bFixEnemyBehaviorAtHigherFPS && ClimbingGanado(seq);
-				// Event 0x4000 in the jump-down routine 1.67 is the same kind of window: while it is set the handler skips its landing check.
-				const uint32_t keep = climbing ? ((events & 0x0400) | ((seq - 0x1D8)[0xFD] == 67 ? (events & 0x4000) : 0)) : 0u;
-				// Event 0x8000 is not a sound either: enemy code reads it (bit 7 of em+0x28B) as a state flag on every tick of the key.
-				// Clearing it made kicked enemies float and flicker while landing, and their feet snap up and down on slopes.
-				*(uint32_t*)(seq + 0xB0) = pos | ((keep | (events & 0x8000)) << 16);
+				// Keep the position updating but don't re-arm the one-shot event. Only the low event byte (em+0x28A, footsteps etc.) is
+				// cleared; some consumers never clear it, so a stale value would replay its sound every tick.
+				// The high byte (em+0x28B) is left alone: the game reads its bits as state windows on every tick of the key (climbing,
+				// jumping, landing checks, kick prompts), as it sees them at 30 FPS. Sounds that repeat because of one of those bits
+				// have to be stopped where they are queued (HitSoundOnce / SiteGuard), not here.
+				*(uint32_t*)(seq + 0xB0) = pos | (uint32_t(events & 0xFF00) << 16);
 				return;
 			}
 
