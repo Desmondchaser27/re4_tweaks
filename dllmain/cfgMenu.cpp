@@ -1305,19 +1305,6 @@ void cfgMenuRender()
 						ImGui::TextWrapped("Fixes cloth and hair such as Leon's jacket swinging too far and staying stretched at 60/120FPS.");
 					}
 
-					// FixEnemyKnockdownPose
-					if ((OptionsFilter.PassFilter("FixEnemyKnockdownPose") && OptionsFilter.IsActive()) || !OptionsFilter.IsActive())
-					{
-						ImGui_ColumnSwitch();
-
-						re4t::cfg->HasUnsavedChanges |= ImGui::Checkbox("FixEnemyKnockdownPose", &re4t::cfg->bFixEnemyKnockdownPose);
-
-						ImGui_ItemSeparator();
-
-						ImGui::Dummy(ImVec2(10, 10 * esHook._cur_monitor_dpi));
-						ImGui::TextWrapped("Fixes enemies that were kicked or knocked down floating above the floor and flickering while they land at 60/120FPS.");
-					}
-
 					// FixCompartmentsOpeningSpeed
 					if ((OptionsFilter.PassFilter("FixCompartmentsOpeningSpeed") && OptionsFilter.IsActive()) || !OptionsFilter.IsActive())
 					{
@@ -1355,7 +1342,7 @@ void cfgMenuRender()
 						ImGui_ItemSeparator();
 
 						ImGui::Dummy(ImVec2(10, 10 * esHook._cur_monitor_dpi));
-						ImGui::TextWrapped("Fixes the physics of enemies when using framerates above 30FPS: bodies sinking into and sliding down the floor after death, bodies and limbs sliding or flickering on slopes, and the spin of thrown axes and similar objects.");
+						ImGui::TextWrapped("Fixes the physics of enemies when using framerates above 30FPS: bodies sinking into and sliding down the floor after death, bodies and limbs sliding or flickering on slopes and after kicks, and the spin of thrown axes and similar objects.");
 						ImGui::TextWrapped("Has no effect at 30FPS. Turn off to get the original behavior.");
 					}
 

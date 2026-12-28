@@ -110,12 +110,11 @@ public:
 	bool bFixTurningSpeed = true;
 	bool bFixQTE = true;
 	bool bFixAshleyBustPhysics = true;
-	bool bFixEnemyKnockdownPose = true; // enemies that were kicked/knocked down floated above the floor and flickered while landing at 60/120FPS
 	bool bFixClothPhysics = true; // jacket and hair (and other cloth) swung too far and stayed stretched at 60/120FPS
 	bool bEnableFastMath = true;
 	bool bReplaceFramelimiter = true;
 	bool bFixBinocularZoomSpeed = true; // binocular zoom ran at a fixed speed per tick, so it was too fast at 60/120FPS
-	bool bFixEnemyPhysicsAtHigherFPS = true; // corpse sinking/sliding, slope and floor physics of enemies, thrown weapon spin
+	bool bFixEnemyPhysicsAtHigherFPS = true; // corpse sinking/sliding, slope and floor physics of enemies, knock-down landing pose, thrown weapon spin
 	bool bFixEnemyBehaviorAtHigherFPS = true; // enemy turning speed, climbing over obstacles and jumping down from ledges
 	bool bFixSoundRepeat = true; // 120FPS only: stops animation events (footsteps, kicks, etc.) from queueing their sound several times in a row
 	int iFrameRateOverride = 0; // 0 = use the "variableframerate" value from the game's config.ini, otherwise 30/60/120

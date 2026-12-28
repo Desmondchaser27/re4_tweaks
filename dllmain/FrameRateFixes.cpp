@@ -1081,7 +1081,7 @@ static EmAnimHold s_emAnimHold[256];
 static int __cdecl EmAnimFrameIsWhole(void* em)
 {
 	const int interval = CurrentFrameRate() / 30;
-	if (!re4t::cfg->bFixEnemyKnockdownPose || interval <= 1)
+	if (!re4t::cfg->bFixEnemyPhysicsAtHigherFPS || interval <= 1)
 		return 0;
 	const int tick = (int)GlobalPtr()->frameCounter_530C;
 	const float frame = *(const float*)((const uint8_t*)em + 0x1FC);
