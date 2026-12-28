@@ -13,6 +13,13 @@ struct CLOTH_AT_SET
 };
 assert_size(CLOTH_AT_SET, 0x24);
 
+// Cloth/hair simulation settings, one per cloth group. Confirmed to match the instances used by Leon's jacket and hair:
+// 0xC62E98 (Num 24, Flag 0x100) and 0xC62F58 (Flag 0x302); the instance is passed to the cloth motion routines 0x674BA0, 0x676710 and 0x677FE0
+// (args: cModel*/cEm*, CLOTH_INFO*, int), which run once per tick from the model motion update 0x680570 (cPlayer vtable slot 21 -> 0x754330).
+// Per part (cParts cloth variant, see model.h) each tick: old = pos; pos += moved root delta * Move_rate; velocity y -= gravity * dt * (2 - dt)
+// (2 - dt was a bug at 60/120 FPS, see FixClothPhysics); pos += velocity * dt; pos += wind vector (global direction 0xC06AF8); distance constraints
+// to the neighbour parts; velocity = (pos - old) * damping / dt.
+// The fields with a pointer are per-part lists indexed like pPtbl_54; when the list is null the single value (Gravity_3C, Rate_40) is used.
 struct CLOTH_INFO
 {
 	uint32_t Num_0;
@@ -23,21 +30,21 @@ struct CLOTH_INFO
 	uint8_t* pUpRight_14;
 	uint8_t* pParent_18;
 	uint8_t* pChild_1C;
-	float* pGravity_20;
-	float* pRate_24;
+	float* pGravity_20; // per part gravity (multiplies g * dt * factor); null -> Gravity_3C
+	float* pRate_24; // per part damping factor k, applied once per tick as (pos - old) * k (0.5 to 0.75 seen); null -> Rate_40
 	float* pMax_28;
-	float* pWindSin_2C;
-	float* pWindRate_30;
+	float* pWindSin_2C; // per part phase offset added to WindSin_48 before sin()
+	float* pWindRate_30; // per part wind strength (scales the wind vector); null -> no per part wind
 	CLOTH_AT_SET* pAtset_34;
 	uint32_t At_num_38;
-	float Gravity_3C;
-	float Rate_40;
+	float Gravity_3C; // 25.0 seen on Leon's jacket
+	float Rate_40; // 0.5 seen
 	uint32_t Bundle_num_44;
-	float WindSin_48;
-	float Stretchy_4C;
-	float Move_rate_50;
+	float WindSin_48; // wind phase: += rand * 0xC06B20 * dt, then sin() is taken (confirmed), so it stays within -pi..pi; wind factor is (sin(phase + part offset) + 1)
+	float Stretchy_4C; // 0.1 seen (estimate: how far parts may stretch beyond the rest length)
+	float Move_rate_50; // 0.5 seen; scale of the root movement carried to the parts each tick (confirmed)
 	cParts** pPtbl_54;
 	cEm* pEm_at_58;
-	uint32_t Flag_5C;
+	uint32_t Flag_5C; // 0x1 skips part one-time setup (estimate), 0x20 skips the per part pass, 0x40 skips the wind phase update, 0x100 uses the fixed rate instead of the 0xB0DB90 based one, 0x200 wind vector enabled (all estimates)
 };
 assert_size(CLOTH_INFO, 0x60);
