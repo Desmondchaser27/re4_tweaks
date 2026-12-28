@@ -221,7 +221,7 @@ struct MOTION_INFO
   uint32_t *pHermite_data_4;
   uint16_t Key_hist[4][3];
   float Mot_frame_max_20;
-  float Mot_frame_24;
+  float Mot_frame_24; // current animation frame; advances by delta time each tick (1.0 at 30 FPS, 0.25 at 120 FPS). On an enemy: em+0x1FC
   float Mot_frame_sav_28;
   float Mot_frame_old_2C;
   uint8_t Joint_num_30;
@@ -241,6 +241,11 @@ struct MOTION_INFO
   Vec Pos_dist_90;
   Vec Pos_world_9C;
   struct SEQUENCE_DATA *pSeq_top_A8;
+  // Seq_AC / Seq_old_B0: the current sequence key. Low word = position inside the animation in 1/64 frame units, high word = event bits of
+  // the key. The sequencer (function bio4.exe+0x25FC30) copies Seq_AC into Seq_old_B0 every tick, and the game reads the event bits from
+  // Seq_old_B0. Note that FixSoundRepeat (AnimEventRepeatFix) replaces this copy and clears event bits on repeat ticks.
+  // Event bit 0x8000 (bit 7 of the byte at +0xB3, em+0x28B on an enemy) is read as a state flag, not a one-shot event (estimate from
+  // how it is used): see the knock-down notes on cEm in em.h.
   int32_t Seq_AC;
   int32_t Seq_old_B0;
   int32_t Seq_old2_B4;
