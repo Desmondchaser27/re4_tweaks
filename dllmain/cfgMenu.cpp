@@ -1342,7 +1342,7 @@ void cfgMenuRender()
 						ImGui_ItemSeparator();
 
 						ImGui::Dummy(ImVec2(10, 10 * esHook._cur_monitor_dpi));
-						ImGui::TextWrapped("Fixes the physics of enemies when using framerates above 30FPS: bodies sinking into and sliding down the floor after death, bodies and limbs sliding or flickering on slopes, and the spin of thrown axes and similar objects.");
+						ImGui::TextWrapped("Fixes the physics of enemies when using framerates above 30FPS: bodies sinking into and sliding down the floor after death, bodies and limbs sliding or flickering on slopes and after kicks, and the spin of thrown axes and similar objects.");
 						ImGui::TextWrapped("Has no effect at 30FPS. Turn off to get the original behavior.");
 					}
 

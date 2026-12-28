@@ -114,7 +114,7 @@ public:
 	bool bEnableFastMath = true;
 	bool bReplaceFramelimiter = true;
 	bool bFixBinocularZoomSpeed = true; // binocular zoom ran at a fixed speed per tick, so it was too fast at 60/120FPS
-	bool bFixEnemyPhysicsAtHigherFPS = true; // corpse sinking/sliding, slope and floor physics of enemies, thrown weapon spin
+	bool bFixEnemyPhysicsAtHigherFPS = true; // corpse sinking/sliding, slope and floor physics of enemies, knock-down landing pose, thrown weapon spin
 	bool bFixEnemyBehaviorAtHigherFPS = true; // enemy turning speed, climbing over obstacles and jumping down from ledges
 	bool bFixSoundRepeat = true; // 120FPS only: stops animation events (footsteps, kicks, etc.) from queueing their sound several times in a row
 	int iFrameRateOverride = 0; // 0 = use the "variableframerate" value from the game's config.ini, otherwise 30/60/120
