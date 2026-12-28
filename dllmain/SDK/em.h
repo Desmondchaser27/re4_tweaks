@@ -35,8 +35,8 @@ public:
 assert_size(cDmgInfo, 0x1C);
 
 // Enemy knock-down (after a kick) notes. Addresses are code addresses in bio4.exe.
-// - r_no_0_FC 2 (Damage) is dispatched by the function bio4.exe+0x2B110 through a table indexed by r_no_1_FD (table at
-//   bio4.exe+0x7F2D40). r_no_1_FD 4 (function bio4.exe+0x417D0) is the launch and landing; r_no_1_FD 30 / 31 under r_no_0_FC 1 are lying
+// - r_no_0_FC 0x02 (Damage) is dispatched by the function bio4.exe+0x2B110 through a table indexed by r_no_1_FD (table at
+//   bio4.exe+0x7F2D40). r_no_1_FD 0x04 (function bio4.exe+0x417D0) is the launch and landing; r_no_1_FD 0x1E / 0x1F under r_no_0_FC 0x01 are lying
 //   and getting up.
 // - In the landing state, while bit 7 of em+0x28B (Motion_1D8.Seq_old_B0 event bit 0x8000) is clear, the root part's local height
 //   (l_mat_3C translation y, part+0x58) is multiplied by 1.5 (code at bio4.exe+0x41F76 and bio4.exe+0x42602).

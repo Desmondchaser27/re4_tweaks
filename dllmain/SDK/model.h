@@ -248,8 +248,8 @@ struct MOTION_INFO
   // how it is used): see the knock-down notes on cEm in em.h.
   // Event bits with a known use on Ganados (estimates). These are held over several ticks and read as state, so they must not be cleared
   // as if they were one-shot sounds:
-  //   0x0400  climb window in routines 1.60 / 1.61 / 1.63 / 1.67
-  //   0x4000  in routine 1.67 (jump down): the landing check is skipped while set
+  //   0x0400  climb window while r_no_0 is 0x01 and r_no_1 is 0x3C / 0x3D / 0x3F / 0x43 (see em10.h)
+  //   0x4000  while r_no_0 is 0x01 and r_no_1 is 0x43 (jump down): the landing check is skipped while set
   //   0x8000  pose flag, see above. If an enemy flickers or snaps, check that nothing has cleared or changed this or a similar bit.
   int32_t Seq_AC;
   int32_t Seq_old_B0;
