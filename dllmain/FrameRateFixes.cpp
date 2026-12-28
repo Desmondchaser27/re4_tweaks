@@ -1024,10 +1024,15 @@ static __declspec(naked) void ClothGravityStub()
 	}
 }
 
-static float __cdecl ClothDampScale(float k)
+static float __cdecl ClothDampScale(float k, void* info)
 {
 	// replaces "k / dt" (k = damping factor of the part); velocity * dt is then added to the position
 	const float dt = GlobalPtr()->deltaTime_70;
+	// Leon's side packs (cloth info 0xC63198, parts 29 and 30, damping 0.70): at 30 FPS they are stretched far past their rope length every tick and snapped back,
+	// which kills their swing. The smooth steps at 60/120 FPS do not stretch them, so with k^dt they kept swinging for several ticks after Leon stopped.
+	// They keep the original damping (k once per tick, four times as strong per second at 120 FPS), which settles them like 30 FPS.
+	if (info == (void*)0xC63198)
+		return k / dt;
 	if (!re4t::cfg->bFixClothPhysics || !(dt > 0.0f) || dt >= 1.0f || !(k > 0.0f))
 		return k / dt;
 	return powf(k, dt) / dt;
@@ -1035,13 +1040,15 @@ static float __cdecl ClothDampScale(float k)
 
 static __declspec(naked) void ClothDampStub()
 {
-	// st0 = k on entry, st0 = k^dt / dt on exit
+	// st0 = k on entry, st0 = k^dt / dt on exit; the cloth info is the second argument of the motion routine that called us ([ebp + 0xC])
 	__asm
 	{
-		sub esp, 4
+		sub esp, 8
 		fstp dword ptr[esp]
+		mov eax, dword ptr[ebp + 0xC]
+		mov dword ptr[esp + 4], eax
 		call ClothDampScale
-		add esp, 4
+		add esp, 8
 		ret
 	}
 }
