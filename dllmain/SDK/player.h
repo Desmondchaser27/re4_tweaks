@@ -32,6 +32,9 @@ extern cPlayer__subScrCheck_Fn cPlayer__subScrCheck;
 //   on each side of the torso, confirmed from the Quarry logs). Parts 0-65 are the animated skeleton and match at all frame rates.
 // - Leon's stop is the same at every frame rate: the jog motion ends and the idle motion starts (motion frame back to 0) with the root speed dropping to 0 in one tick (confirmed).
 // - The primary motion record is Motion_1D8 (MOTION_INFO, cModel) and a second one is at +0x2A8 (pMotionB_2A8); both advance by 0.25 frames per tick at 120 FPS (confirmed).
+// - Gap jump (player action r_no_1 = 0x13, action table bio4.exe+0x8184B8 indexed by r_no_1): routine bio4.exe+0x3654F0. r_no_2: 0 start,
+//   1 airborne, 2 land (confirmed). m_Work0_408 is its timer (+= deltaTime_70); while 5 <= timer < 15, pos.y += m_JumpAdjY_7B4 * 0.1 on every
+//   tick, not scaled by frame time in the game (PlayerGapJumpFix). JumpFallInProgress_mb_808 is 1 while airborne (estimate).
 class cPlayer : public cEm
 {
 public:
@@ -87,6 +90,7 @@ public:
 	uint32_t m_pBossRmf_798;
 	Vec m_FallVec_79C;
 	Vec m_JumpVec_7A8;
+	// Ledge height difference of a gap jump (likely), see the gap jump note above
 	float m_JumpAdjY_7B4;
 	Vec m_ActCross_7B8;
 	Vec m_ActNorm_7C4;
