@@ -40,6 +40,9 @@ public:
 	// Be_flg_4B0 bits seen so far (estimates, other bits unknown):
 	//   0x20000    climb window, set while animation event bit 0x0400 is active
 	//   0x11000    when either is set, the world collision flags (em+0x2CE) are cleared for the step
+	//   0x40000000 stunned-enemy kick choice: set = forward kick (prompt callback bio4.exe+0x57390, which sets player byte +0xFF to 1),
+	//              clear = roundhouse (callback bio4.exe+0x57290). Read by the kick prompt setup at bio4.exe+0x610B0. Cleared every
+	//              tick (bio4.exe+0x5AD84) and set again from animation event bit 0x0200 or 0x0400 (see model.h)
 	//   0x1000010  set in many places while animation event bit 0x8000 is set (what each of the two bits does is unknown)
 	uint32_t Be_flg_4B0;
 	float Timer_4B4;
@@ -49,6 +52,7 @@ public:
 	float Timer5_4C4;
 	float TmpF_4C8;
 	float TmpF2_4CC;
+	// In the stunned state: 1 = prompt is suplex or kick (suplex needs byte +0x81C set, for Leon), 2 = kick only (estimate)
 	uint32_t TmpU32_4D0;
 	cModelData* Md_4D4[41];
 	uint32_t Wmd_578[38];
