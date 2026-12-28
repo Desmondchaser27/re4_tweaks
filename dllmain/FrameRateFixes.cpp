@@ -367,7 +367,9 @@ static void AnimEventRepeatFix()
 				const bool climbing = re4t::cfg->bFixEnemyBehaviorAtHigherFPS && ClimbingGanado(seq);
 				// Event 0x4000 in the jump-down routine 1.67 is the same kind of window: while it is set the handler skips its landing check.
 				const uint32_t keep = climbing ? ((events & 0x0400) | ((seq - 0x1D8)[0xFD] == 67 ? (events & 0x4000) : 0)) : 0u;
-				*(uint32_t*)(seq + 0xB0) = pos | (keep << 16);
+				// Event 0x8000 is not a sound either: enemy code reads it (bit 7 of em+0x28B) as a state flag on every tick of the key.
+				// Clearing it made kicked enemies float and flicker while landing, and their feet snap up and down on slopes.
+				*(uint32_t*)(seq + 0xB0) = pos | ((keep | (events & 0x8000)) << 16);
 				return;
 			}
 
@@ -1069,72 +1071,6 @@ static void __cdecl ClothWindAdd_Hook(float* dst, float* vec, float* src)
 	ClothVecAdd_orig(dst, vec, src);
 }
 
-// Enemy hit reaction, landing state (r 2.4, routines near bio4.exe+0x4417D0 and bio4.exe+0x442210..0x4425F0): every tick, unless bit 7 of
-// em+0x28B is set, the root part's local height (part+0x58) is multiplied by 1.5. Bit 7 is set whenever the animation frame is a whole
-// number. At 30 FPS the animation advances a whole frame per tick, so the bit is always set and the multiply never runs. At 60/120 FPS the
-// frames in between are not whole numbers, so the multiply ran on 1 or 3 ticks out of 2 or 4 and lifted the whole skeleton about 100 units
-// off the floor, while the floor pull brought it back, which showed as a flicker after kicks. Treat the bit as set on those ticks too,
-// when the animation moves a whole frame or more per 30 FPS step.
-struct EmAnimHold { void* em; int tick; float frame; float perStep; };
-static EmAnimHold s_emAnimHold[256];
-
-static int __cdecl EmAnimFrameIsWhole(void* em)
-{
-	const int interval = CurrentFrameRate() / 30;
-	if (!re4t::cfg->bFixEnemyPhysicsAtHigherFPS || interval <= 1)
-		return 0;
-	const int tick = (int)GlobalPtr()->frameCounter_530C;
-	const float frame = *(const float*)((const uint8_t*)em + 0x1FC);
-	EmAnimHold& h = s_emAnimHold[((uintptr_t)em >> 4) & 255];
-	if (h.em == em && h.tick == tick - 1)
-		h.perStep = (frame - h.frame) * interval;
-	else if (h.em != em)
-		h.perStep = 0.0f;
-	h.em = em;
-	h.tick = tick;
-	h.frame = frame;
-	return h.perStep >= 0.99f ? 1 : 0;
-}
-
-// Replaces "test byte ptr [esi+28Bh], 80h" (esi = enemy) and returns with the same flags: ZF clear means "bit set".
-static void __declspec(naked) EmAnimBitStub()
-{
-	__asm
-	{
-		test byte ptr [esi + 0x28B], 0x80
-		jne done
-		push eax
-		push ecx
-		push edx
-		push esi
-		call EmAnimFrameIsWhole
-		add esp, 4
-		test eax, eax
-		pop edx
-		pop ecx
-		pop eax
-	done:
-		ret
-	}
-}
-
-static void EnemyKnockdownPoseFix()
-{
-	auto pat = hook::pattern("F6 86 8B 02 00 00 80 75 ? D9 40 58 DC 0D");
-	if (pat.size() != 2)
-	{
-		spd::log()->info("{} -> pattern matches: {}, not applied", __FUNCTION__, pat.size());
-		return;
-	}
-	for (size_t i = 0; i < pat.size(); i++)
-	{
-		uint8_t* p = pat.get(i).get<uint8_t>(0);
-		injector::MakeCALL(p, EmAnimBitStub);
-		injector::MakeNOP(p + 5, 2);
-	}
-	spd::log()->info("{} -> enemy knock-down pose fixed at {} site(s)", __FUNCTION__, (int)pat.size());
-}
-
 static void ClothPhysicsFix()
 {
 	int gravity = 0, wind = 0, damping = 0;
@@ -1468,7 +1404,7 @@ static void EmSlopeMoveFix()
 // flipped within one 30 FPS step: the legs jumped to the floor on some ticks and not on others. Evaluate the test on 30 FPS steps
 // only and give the same answer to the ticks in between.
 static int(__fastcall* EmFlagTest_orig)(void*, void*, int) = nullptr;
-struct EmFlagHold { void* em; int value; int lastSetTick; };
+struct EmFlagHold { void* em; int value; };
 static EmFlagHold s_emFlagHold[256];
 
 static int __fastcall EmFlagTest_Hook(void* thisPtr, void* edx, int bit)
@@ -1478,26 +1414,9 @@ static int __fastcall EmFlagTest_Hook(void* thisPtr, void* edx, int bit)
 	if (bit != 3 || interval <= 1 || !re4t::cfg->bFixEnemyPhysicsAtHigherFPS)
 		return real;
 	EmFlagHold& h = s_emFlagHold[((uintptr_t)thisPtr >> 4) & 255];
-	const int tick = (int)GlobalPtr()->frameCounter_530C;
-	if (h.em != thisPtr)
+	if ((GlobalPtr()->frameCounter_530C % interval) == 0 || h.em != thisPtr)
 	{
 		h.em = thisPtr;
-		h.value = real;
-		h.lastSetTick = real ? tick : -100;
-	}
-	// Bit 3 follows animation bit 7 of em+0x28B, which is only set on whole animation frames. At 30 FPS that is every tick, so the flag
-	// stays set. At 60/120 FPS it is set on one tick out of 2/4 and the step-tick answer below depended on which tick that was, so on slopes
-	// the floor clamp was on for one step and off for the next (feet snapping up and down after kicks). When the animation advances a
-	// whole frame or more per 30 FPS step, keep the flag set for the whole step after it was seen set.
-	if (EmAnimFrameIsWhole(thisPtr))
-	{
-		if (real)
-			h.lastSetTick = tick;
-		h.value = (real || (tick - h.lastSetTick) < interval) ? 1 : 0;
-		return h.value;
-	}
-	if ((tick % interval) == 0)
-	{
 		h.value = real;
 		return real;
 	}
@@ -3223,7 +3142,6 @@ void re4t::init::FrameRateFixes()
 	PuzzleDoorFix();
 	WellLidFix();
 	ClothPhysicsFix();
-	EnemyKnockdownPoseFix();
 
 	if (re4t::cfg->bVerboseLog)
 	{
