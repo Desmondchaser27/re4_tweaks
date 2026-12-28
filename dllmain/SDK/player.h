@@ -16,13 +16,19 @@ typedef BOOL(__fastcall* cPlayer__subScrCheck_Fn)(cPlayer* thisptr, void* unused
 extern cPlayer__subScrCheck_Fn cPlayer__subScrCheck;
 
 // cPlayer (Leon and the other player characters) notes. Estimates unless marked confirmed.
-// - The game's player pointer is the global at 0xC537D4 (PlayerPtr()).
-// - vtable 0xB26404: slot 4 (move/update per tick) 0x40E20A -> thunk -> 0x763DE0 (confirmed address, size 1245 bytes, estimate of the role);
-//   slot 21 (motion update) 0x40274D -> 0x754330 -> thunk 0x40889B -> 0x680570 (model update, tables 0xC62E98 / 0xC63198 / 0xC62F58).
-//   0x680570 calls the keyframe/pose routines 0x677FE0 and 0x674BA0 (also 0x676710), which are the cloth motion routines taking a CLOTH_INFO (cloth.h).
+// Address legend for the hex numbers in these comments. Addresses are written as bio4.exe+0x<offset>, the offset from the image base (the Steam 2007 / Ultimate HD exe
+// they were read from), so they can be typed straight into a debugger or memory tool (x32dbg, Cheat Engine, ...). The offset stays correct whatever address the exe is loaded at, so it is the form to use. An absolute address is the offset plus the image base
+// 0x400000 (the preferred base, used by Windows and Wine/Proton), e.g. bio4.exe+0x277FE0 = 0x677FE0, which is also what a disassembler or the re4_tweaks code shows. Offsets bio4.exe+0x1000 to +0x5FFFFF are code (functions; the small bio4.exe+0x1000 to +0xFFFF ones are mostly jump thunks to the real
+// function); bio4.exe+0x700000 to +0x72FFFF are read-only data (vtables, float/double constants, jump tables); bio4.exe+0x800000 to +0x86FFFF are global variables and
+// static tables. Heap objects seen in one run (for example 0x62914D0) are plain absolute addresses and change per run. "+0x1C" style numbers without bio4.exe are offsets
+// inside a struct.
+// - The game's player pointer is a global variable (in the game's data at bio4.exe+0x8537D4) that holds the cPlayer*; PlayerPtr() reads it.
+// - vtable (a table of function pointers in read-only data) at bio4.exe+0x726404: slot 4 (move/update per tick) function bio4.exe+0xE20A -> thunk -> function bio4.exe+0x363DE0 (confirmed address, size 1245 bytes, estimate of the role);
+//   slot 21 (motion update) function bio4.exe+0x274D -> function bio4.exe+0x354330 -> thunk bio4.exe+0x889B -> function bio4.exe+0x280570 (model update; it uses the three CLOTH_INFO global structs at bio4.exe+0x862E98 / bio4.exe+0x863198 / bio4.exe+0x862F58).
+//   bio4.exe+0x280570 calls the keyframe/pose functions bio4.exe+0x277FE0 and bio4.exe+0x274BA0 (also bio4.exe+0x276710), which are the cloth motion routines taking a CLOTH_INFO (cloth.h).
 // - Leon's jacket and hair are cloth parts of the model (cParts cloth variant, model.h) at chain indices 66, 67, 69, 71, 73, 75, 77, 79, 81, 83, 85, 87, 88, 90,
 //   92, 94, 96, 98, 100, 102, 104, 106, 108 and 109 (walk childParts_F4 then nextParts_F4; confirmed from pose differences at 30 vs 120 FPS).
-//   The CLOTH_INFO instances used are 0xC62E98 (Flag 0x100), 0xC62F58 (Flag 0x302, part ids 65 to 85) and 0xC63198 (Flag 0x100, part ids 29 and 30 = the side packs
+//   The CLOTH_INFO global structs used (absolute addresses in the game's data) are at bio4.exe+0x862E98 (Flag 0x100), bio4.exe+0x862F58 (Flag 0x302, part ids 65 to 85) and bio4.exe+0x863198 (Flag 0x100, part ids 29 and 30 = the side packs
 //   on each side of the torso, confirmed from the Quarry logs). Parts 0-65 are the animated skeleton and match at all frame rates.
 // - Leon's stop is the same at every frame rate: the jog motion ends and the idle motion starts (motion frame back to 0) with the root speed dropping to 0 in one tick (confirmed).
 // - The primary motion record is Motion_1D8 (MOTION_INFO, cModel) and a second one is at +0x2A8 (pMotionB_2A8); both advance by 0.25 frames per tick at 120 FPS (confirmed).

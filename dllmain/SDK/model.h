@@ -78,13 +78,13 @@ public:
 			PBOMB_INFO Bomb_128;
 		};
 		// Cloth/hair variant: parts driven by the cloth motion routines (see CLOTH_INFO in cloth.h), e.g. Leon's jacket and hair (parts 66-109).
-		// Layout recovered from the motion routines 0x674BA0/0x676710/0x677FE0 and the cParts constructor 0x65B330. Names are estimates unless noted.
+		// Layout recovered from the cloth motion functions bio4.exe+0x274BA0/bio4.exe+0x276710/bio4.exe+0x277FE0 and the cParts constructor function bio4.exe+0x25B330 (addresses are code addresses in bio4.exe, see cloth.h). Names are estimates unless noted.
 		struct
 		{
 			uint32_t cloth_unk_128; // zeroed by the constructor, use unknown
 			uint8_t emunk_12C[4]; // 0x12D (u16) and 0x12F (u8) are zeroed by the constructor
 			uint32_t cloth_unk_130; // zeroed by the constructor, use unknown
-			Vec cloth_anchor_134; // local offset transformed by the part matrix (0x40DD32); probably where the cloth hangs from the parent (estimate)
+			Vec cloth_anchor_134; // local offset transformed by the part matrix (by the function bio4.exe+0xDD32); probably where the cloth hangs from the parent (estimate)
 			float cloth_rest_left_140; // rest length to the pLeft_8 neighbour, used as (rest / length - 0.5) in the distance constraint (estimate, fairly sure)
 			float cloth_rest_right_144; // same for the pRight_C neighbour (estimate, fairly sure)
 			float cloth_rest_upleft_148; // same for the pUpLeft_10 neighbour (estimate, not seen in code yet)
@@ -92,11 +92,11 @@ public:
 			Vec cloth_vel_150; // velocity = (pos - old pos) * damping / dt (confirmed from logs: ratio equals the part damping at 30 FPS); +0x154 (y) also has gravity subtracted every tick
 			Vec cloth_pos_15C; // simulated position, advanced by cloth_vel_150 * dt every tick (confirmed)
 			Vec cloth_pos_old_168; // previous simulated position, copied from cloth_pos_15C at the start of each tick (confirmed)
-			float cloth_length_174; // rope length of the pendulum variant (0x677FE0): each tick pos = anchor(+0x70) + normalize(pos - anchor) * length (estimate, fairly sure; ~100 for Leon's side packs)
+			float cloth_length_174; // rope length of the pendulum variant (in the function bio4.exe+0x277FE0): each tick pos = anchor(+0x70) + normalize(pos - anchor) * length (estimate, fairly sure; ~100 for Leon's side packs)
 			uint8_t emunk_178[8];
 			uint8_t emunk_180[12];
 			Vec cloth_pin_pos_18C; // position the part is reset to when cloth_pinned_199 bit 0 is set (estimate)
-			uint8_t cloth_moved_198; // cleared for every part at the start of each tick; bit 0 set -> gravity is scaled by 0xB0E808 (estimate)
+			uint8_t cloth_moved_198; // cleared for every part at the start of each tick; bit 0 set -> gravity is scaled by the float constant 2.0 (read-only data at bio4.exe+0x70E808) (estimate)
 			uint8_t cloth_pinned_199; // bit 0: part is pinned/fixed to cloth_pin_pos_18C and skips the simulation (estimate)
 		};
 	};
