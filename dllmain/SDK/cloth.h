@@ -1,6 +1,9 @@
 #pragma once
 #include "em.h"
 
+// Address legend for the hex numbers in these comments (bio4.exe, virtual addresses, not offsets): 0x40xxxx-0x9Fxxxx are code (functions; the small 0x40xxxx ones are mostly
+// jump thunks to the real function); 0xB0xxxx-0xB2xxxx are read-only data (vtables, float/double constants, jump tables); 0xC0xxxx-0xC6xxxx are global variables and
+// static tables. Numbers such as 0x62914D0 or 0x63E67F0 are heap objects seen in one run and change per run. "+0x1C" style numbers are offsets inside a struct.
 struct CLOTH_AT_SET
 {
 	uint16_t Type_0;
@@ -13,14 +16,15 @@ struct CLOTH_AT_SET
 };
 assert_size(CLOTH_AT_SET, 0x24);
 
-// Cloth/hair simulation settings, one per cloth group. Confirmed to match the instances used by Leon's jacket and hair:
+// Cloth/hair simulation settings, one per cloth group. Instances of this struct are static (global) variables in the game's data; Leon's three are at the addresses
+// below (absolute addresses in bio4.exe, not offsets; the cPlayer code passes their addresses as pointers). Confirmed from logs of the running game:
 // 0xC62E98 (Num 24, Flag 0x100), 0xC62F58 (Num 21, Flag 0x302, Gravity_3C 15.0, Rate_40 0.75, part ids 65 to 85 with parent/child links, per-part
 // max/wind lists) and 0xC63198 (Num 2, Flag 0x100, Gravity_3C 25.0, Rate_40 0.70, part ids 29 and 30, no neighbours, Max 0.10, WindRate 0.1: Leon's side packs).
-// All three are passed together by 0x754330 to 0x680570; which routine runs a given info depends on its layout (the packs use the pendulum variant in 0x677FE0,
-// which keeps each part at a fixed rope length from its anchor and limits the cone angle against the hang direction cloth_anchor_134). The instance is passed to the cloth motion routines 0x674BA0, 0x676710 and 0x677FE0
-// (args: cModel*/cEm*, CLOTH_INFO*, int), which run once per tick from the model motion update 0x680570 (cPlayer vtable slot 21 -> 0x754330).
+// All three are passed together by the function 0x754330 to the function 0x680570; which routine runs a given info depends on its layout (the packs use the pendulum variant in the function 0x677FE0,
+// which keeps each part at a fixed rope length from its anchor and limits the cone angle against the hang direction cloth_anchor_134). The instance is passed to the cloth motion routine functions 0x674BA0, 0x676710 and 0x677FE0
+// (args: cModel*/cEm*, CLOTH_INFO*, int), which run once per tick from the model motion update function 0x680570 (cPlayer vtable slot 21 -> function 0x754330).
 // Per part (cParts cloth variant, see model.h) each tick: old = pos; pos += moved root delta * Move_rate; velocity y -= gravity * dt * (2 - dt)
-// (2 - dt was a bug at 60/120 FPS, see FixClothPhysics); pos += velocity * dt; pos += wind vector (global direction 0xC06AF8); distance constraints
+// (2 - dt was a bug at 60/120 FPS, see FixClothPhysics); pos += velocity * dt; pos += wind vector (a global direction vector, 3 floats in the game's data at 0xC06AF8); distance constraints
 // to the neighbour parts; velocity = (pos - old) * damping / dt.
 // The fields with a pointer are per-part lists indexed like pPtbl_54; when the list is null the single value (Gravity_3C, Rate_40) is used.
 struct CLOTH_INFO

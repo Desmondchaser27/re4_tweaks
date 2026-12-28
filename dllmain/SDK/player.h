@@ -16,13 +16,16 @@ typedef BOOL(__fastcall* cPlayer__subScrCheck_Fn)(cPlayer* thisptr, void* unused
 extern cPlayer__subScrCheck_Fn cPlayer__subScrCheck;
 
 // cPlayer (Leon and the other player characters) notes. Estimates unless marked confirmed.
-// - The game's player pointer is the global at 0xC537D4 (PlayerPtr()).
-// - vtable 0xB26404: slot 4 (move/update per tick) 0x40E20A -> thunk -> 0x763DE0 (confirmed address, size 1245 bytes, estimate of the role);
-//   slot 21 (motion update) 0x40274D -> 0x754330 -> thunk 0x40889B -> 0x680570 (model update, tables 0xC62E98 / 0xC63198 / 0xC62F58).
-//   0x680570 calls the keyframe/pose routines 0x677FE0 and 0x674BA0 (also 0x676710), which are the cloth motion routines taking a CLOTH_INFO (cloth.h).
+// Address legend for the hex numbers in these comments (bio4.exe, virtual addresses, not offsets): 0x40xxxx-0x9Fxxxx are code (functions; the small 0x40xxxx ones are mostly
+// jump thunks to the real function); 0xB0xxxx-0xB2xxxx are read-only data (vtables, float/double constants, jump tables); 0xC0xxxx-0xC6xxxx are global variables and
+// static tables. Numbers such as 0x62914D0 or 0x63E67F0 are heap objects seen in one run and change per run. "+0x1C" style numbers are offsets inside a struct.
+// - The game's player pointer is a global variable (in the game's data at 0xC537D4) that holds the cPlayer*; PlayerPtr() reads it.
+// - vtable (a table of function pointers in read-only data) at 0xB26404: slot 4 (move/update per tick) function 0x40E20A -> thunk -> function 0x763DE0 (confirmed address, size 1245 bytes, estimate of the role);
+//   slot 21 (motion update) function 0x40274D -> function 0x754330 -> thunk 0x40889B -> function 0x680570 (model update; it uses the three CLOTH_INFO global structs at 0xC62E98 / 0xC63198 / 0xC62F58).
+//   0x680570 calls the keyframe/pose functions 0x677FE0 and 0x674BA0 (also 0x676710), which are the cloth motion routines taking a CLOTH_INFO (cloth.h).
 // - Leon's jacket and hair are cloth parts of the model (cParts cloth variant, model.h) at chain indices 66, 67, 69, 71, 73, 75, 77, 79, 81, 83, 85, 87, 88, 90,
 //   92, 94, 96, 98, 100, 102, 104, 106, 108 and 109 (walk childParts_F4 then nextParts_F4; confirmed from pose differences at 30 vs 120 FPS).
-//   The CLOTH_INFO instances used are 0xC62E98 (Flag 0x100), 0xC62F58 (Flag 0x302, part ids 65 to 85) and 0xC63198 (Flag 0x100, part ids 29 and 30 = the side packs
+//   The CLOTH_INFO global structs used (absolute addresses in the game's data) are at 0xC62E98 (Flag 0x100), 0xC62F58 (Flag 0x302, part ids 65 to 85) and 0xC63198 (Flag 0x100, part ids 29 and 30 = the side packs
 //   on each side of the torso, confirmed from the Quarry logs). Parts 0-65 are the animated skeleton and match at all frame rates.
 // - Leon's stop is the same at every frame rate: the jog motion ends and the idle motion starts (motion frame back to 0) with the root speed dropping to 0 in one tick (confirmed).
 // - The primary motion record is Motion_1D8 (MOTION_INFO, cModel) and a second one is at +0x2A8 (pMotionB_2A8); both advance by 0.25 frames per tick at 120 FPS (confirmed).
