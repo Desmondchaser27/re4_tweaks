@@ -3,6 +3,23 @@
 #include "cloth.h"
 #include "obj.h"
 
+// Routine states. An enemy's behaviour is picked by two separate one-byte integers (not one number, and not a float):
+//   r_no_0_FC (em+0xFC): the broad state (cEm::Routine0): 0x00 Init, 0x01 Move, 0x02 Damage, 0x03 Die
+//   r_no_1_FD (em+0xFD): the routine within that broad state. The same value means something different under another r_no_0, and on
+//                        other enemy types.
+// Values below are hex. Seen on Ganados; meanings come from play-test logs and are estimates.
+//   r_no_0  r_no_1
+//   0x01    0x10              turning
+//   0x01    0x15              attacking
+//   0x01    0x1E              lying on the ground
+//   0x01    0x1F              getting up
+//   0x01    0x3C, 0x3D, 0x3F  climbing over an obstacle
+//   0x01    0x43              jumping down from a ledge
+//   0x02    0x01              knocked back
+//   0x02    0x04              launched by a kick, and landing
+//   0x02    0x09              recovering from a hit
+//   0x03    any               dying / dead (0x03: resting corpse)
+// Animation event bits these states read are listed on MOTION_INFO::Seq_old_B0 in model.h.
 class cEm10 : cEm
 {
 public:
@@ -20,6 +37,10 @@ public:
 	Vec Goto_pos_48C;
 	Vec Scale_498;
 	Vec Campos_4A4;
+	// Be_flg_4B0 bits seen so far (estimates, other bits unknown):
+	//   0x20000    climb window, set while animation event bit 0x0400 is active
+	//   0x11000    when either is set, the world collision flags (em+0x2CE) are cleared for the step
+	//   0x1000010  set in many places while animation event bit 0x8000 is set (what each of the two bits does is unknown)
 	uint32_t Be_flg_4B0;
 	float Timer_4B4;
 	float Timer2_4B8;

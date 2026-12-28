@@ -246,6 +246,11 @@ struct MOTION_INFO
   // Seq_old_B0. Note that FixSoundRepeat (AnimEventRepeatFix) replaces this copy and clears event bits on repeat ticks, except 0x8000.
   // Event bit 0x8000 (bit 7 of the byte at +0xB3, em+0x28B on an enemy) is read as a state flag, not a one-shot event (estimate from
   // how it is used): see the knock-down notes on cEm in em.h.
+  // Event bits with a known use on Ganados (estimates). These are held over several ticks and read as state, so they must not be cleared
+  // as if they were one-shot sounds:
+  //   0x0400  climb window while r_no_0 is 0x01 and r_no_1 is 0x3C / 0x3D / 0x3F / 0x43 (see em10.h)
+  //   0x4000  while r_no_0 is 0x01 and r_no_1 is 0x43 (jump down): the landing check is skipped while set
+  //   0x8000  pose flag, see above. If an enemy flickers or snaps, check that nothing has cleared or changed this or a similar bit.
   int32_t Seq_AC;
   int32_t Seq_old_B0;
   int32_t Seq_old2_B4;
