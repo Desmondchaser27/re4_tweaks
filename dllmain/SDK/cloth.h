@@ -14,7 +14,10 @@ struct CLOTH_AT_SET
 assert_size(CLOTH_AT_SET, 0x24);
 
 // Cloth/hair simulation settings, one per cloth group. Confirmed to match the instances used by Leon's jacket and hair:
-// 0xC62E98 (Num 24, Flag 0x100) and 0xC62F58 (Flag 0x302); the instance is passed to the cloth motion routines 0x674BA0, 0x676710 and 0x677FE0
+// 0xC62E98 (Num 24, Flag 0x100), 0xC62F58 (Num 21, Flag 0x302, Gravity_3C 15.0, Rate_40 0.75, part ids 65 to 85 with parent/child links, per-part
+// max/wind lists) and 0xC63198 (Num 2, Flag 0x100, Gravity_3C 25.0, Rate_40 0.70, part ids 29 and 30, no neighbours, Max 0.10, WindRate 0.1: Leon's side packs).
+// All three are passed together by 0x754330 to 0x680570; which routine runs a given info depends on its layout (the packs use the pendulum variant in 0x677FE0,
+// which keeps each part at a fixed rope length from its anchor and limits the cone angle against the hang direction cloth_anchor_134). The instance is passed to the cloth motion routines 0x674BA0, 0x676710 and 0x677FE0
 // (args: cModel*/cEm*, CLOTH_INFO*, int), which run once per tick from the model motion update 0x680570 (cPlayer vtable slot 21 -> 0x754330).
 // Per part (cParts cloth variant, see model.h) each tick: old = pos; pos += moved root delta * Move_rate; velocity y -= gravity * dt * (2 - dt)
 // (2 - dt was a bug at 60/120 FPS, see FixClothPhysics); pos += velocity * dt; pos += wind vector (global direction 0xC06AF8); distance constraints

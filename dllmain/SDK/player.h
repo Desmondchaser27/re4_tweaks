@@ -22,7 +22,9 @@ extern cPlayer__subScrCheck_Fn cPlayer__subScrCheck;
 //   0x680570 calls the keyframe/pose routines 0x677FE0 and 0x674BA0 (also 0x676710), which are the cloth motion routines taking a CLOTH_INFO (cloth.h).
 // - Leon's jacket and hair are cloth parts of the model (cParts cloth variant, model.h) at chain indices 66, 67, 69, 71, 73, 75, 77, 79, 81, 83, 85, 87, 88, 90,
 //   92, 94, 96, 98, 100, 102, 104, 106, 108 and 109 (walk childParts_F4 then nextParts_F4; confirmed from pose differences at 30 vs 120 FPS).
-//   The two CLOTH_INFO instances used are 0xC62E98 (Flag 0x100) and 0xC62F58 (Flag 0x302). Parts 0-65 are the animated skeleton and match at all frame rates.
+//   The CLOTH_INFO instances used are 0xC62E98 (Flag 0x100), 0xC62F58 (Flag 0x302, part ids 65 to 85) and 0xC63198 (Flag 0x100, part ids 29 and 30 = the side packs
+//   on each side of the torso, confirmed from the Quarry logs). Parts 0-65 are the animated skeleton and match at all frame rates.
+// - Leon's stop is the same at every frame rate: the jog motion ends and the idle motion starts (motion frame back to 0) with the root speed dropping to 0 in one tick (confirmed).
 // - The primary motion record is Motion_1D8 (MOTION_INFO, cModel) and a second one is at +0x2A8 (pMotionB_2A8); both advance by 0.25 frames per tick at 120 FPS (confirmed).
 class cPlayer : public cEm
 {

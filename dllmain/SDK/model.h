@@ -92,7 +92,8 @@ public:
 			Vec cloth_vel_150; // velocity = (pos - old pos) * damping / dt (confirmed from logs: ratio equals the part damping at 30 FPS); +0x154 (y) also has gravity subtracted every tick
 			Vec cloth_pos_15C; // simulated position, advanced by cloth_vel_150 * dt every tick (confirmed)
 			Vec cloth_pos_old_168; // previous simulated position, copied from cloth_pos_15C at the start of each tick (confirmed)
-			Vec cloth_unk_174; // read in the wind code (flds 0x174), meaning unknown
+			float cloth_length_174; // rope length of the pendulum variant (0x677FE0): each tick pos = anchor(+0x70) + normalize(pos - anchor) * length (estimate, fairly sure; ~100 for Leon's side packs)
+			uint8_t emunk_178[8];
 			uint8_t emunk_180[12];
 			Vec cloth_pin_pos_18C; // position the part is reset to when cloth_pinned_199 bit 0 is set (estimate)
 			uint8_t cloth_moved_198; // cleared for every part at the start of each tick; bit 0 set -> gravity is scaled by 0xB0E808 (estimate)
