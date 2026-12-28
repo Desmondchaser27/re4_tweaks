@@ -110,6 +110,7 @@ public:
 	bool bFixTurningSpeed = true;
 	bool bFixQTE = true;
 	bool bFixAshleyBustPhysics = true;
+	bool bFixEnemyKnockdownPose = true; // enemies that were kicked/knocked down floated above the floor and flickered while landing at 60/120FPS
 	bool bFixClothPhysics = true; // jacket and hair (and other cloth) swung too far and stayed stretched at 60/120FPS
 	bool bEnableFastMath = true;
 	bool bReplaceFramelimiter = true;

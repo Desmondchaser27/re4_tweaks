@@ -1305,6 +1305,19 @@ void cfgMenuRender()
 						ImGui::TextWrapped("Fixes cloth and hair such as Leon's jacket swinging too far and staying stretched at 60/120FPS.");
 					}
 
+					// FixEnemyKnockdownPose
+					if ((OptionsFilter.PassFilter("FixEnemyKnockdownPose") && OptionsFilter.IsActive()) || !OptionsFilter.IsActive())
+					{
+						ImGui_ColumnSwitch();
+
+						re4t::cfg->HasUnsavedChanges |= ImGui::Checkbox("FixEnemyKnockdownPose", &re4t::cfg->bFixEnemyKnockdownPose);
+
+						ImGui_ItemSeparator();
+
+						ImGui::Dummy(ImVec2(10, 10 * esHook._cur_monitor_dpi));
+						ImGui::TextWrapped("Fixes enemies that were kicked or knocked down floating above the floor and flickering while they land at 60/120FPS.");
+					}
+
 					// FixCompartmentsOpeningSpeed
 					if ((OptionsFilter.PassFilter("FixCompartmentsOpeningSpeed") && OptionsFilter.IsActive()) || !OptionsFilter.IsActive())
 					{
