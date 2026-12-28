@@ -244,6 +244,7 @@ void ReadSettingsIni(std::wstring ini_path, setType type)
 		re4t::cfg->bFixTurningSpeed = ini.getBool("FRAME RATE", "FixTurningSpeed", re4t::cfg->bFixTurningSpeed);
 		re4t::cfg->bFixQTE = ini.getBool("FRAME RATE", "FixQTE", re4t::cfg->bFixQTE);
 		re4t::cfg->bFixAshleyBustPhysics = ini.getBool("FRAME RATE", "FixAshleyBustPhysics", re4t::cfg->bFixAshleyBustPhysics);
+		re4t::cfg->bFixClothPhysics = ini.getBool("FRAME RATE", "FixClothPhysics", re4t::cfg->bFixClothPhysics);
 		re4t::cfg->bEnableFastMath = ini.getBool("FRAME RATE", "EnableFastMath", re4t::cfg->bEnableFastMath);
 		re4t::cfg->bReplaceFramelimiter = ini.getBool("FRAME RATE", "ReplaceFramelimiter", re4t::cfg->bReplaceFramelimiter);
 		re4t::cfg->bFixBinocularZoomSpeed = ini.getBool("FRAME RATE", "FixBinocularZoomSpeed", re4t::cfg->bFixBinocularZoomSpeed);
@@ -699,6 +700,7 @@ void re4t_cfg::WriteSettings(bool trainerOnly)
 		ini.setBool("FRAME RATE", "FixTurningSpeed", re4t::cfg->bFixTurningSpeed);
 		ini.setBool("FRAME RATE", "FixQTE", re4t::cfg->bFixQTE);
 		ini.setBool("FRAME RATE", "FixAshleyBustPhysics", re4t::cfg->bFixAshleyBustPhysics);
+		ini.setBool("FRAME RATE", "FixClothPhysics", re4t::cfg->bFixClothPhysics);
 		ini.setBool("FRAME RATE", "EnableFastMath", re4t::cfg->bEnableFastMath);
 		ini.setBool("FRAME RATE", "ReplaceFramelimiter", re4t::cfg->bReplaceFramelimiter);
 		ini.setBool("FRAME RATE", "FixBinocularZoomSpeed", re4t::cfg->bFixBinocularZoomSpeed);
@@ -1059,6 +1061,7 @@ void re4t_cfg::LogSettings()
 	spd::log()->info("| {:<30} | {:>15} |", "FixTurningSpeed", re4t::cfg->bFixTurningSpeed ? "true" : "false");
 	spd::log()->info("| {:<30} | {:>15} |", "FixQTE", re4t::cfg->bFixQTE ? "true" : "false");
 	spd::log()->info("| {:<30} | {:>15} |", "FixAshleyBustPhysics", re4t::cfg->bFixAshleyBustPhysics ? "true" : "false");
+	spd::log()->info("| {:<30} | {:>15} |", "FixClothPhysics", re4t::cfg->bFixClothPhysics ? "true" : "false");
 	spd::log()->info("| {:<30} | {:>15} |", "EnableFastMath", re4t::cfg->bEnableFastMath ? "true" : "false");
 	spd::log()->info("| {:<30} | {:>15} |", "FixBinocularZoomSpeed", re4t::cfg->bFixBinocularZoomSpeed ? "true" : "false");
 	spd::log()->info("| {:<30} | {:>15} |", "FixSoundRepeat", re4t::cfg->bFixSoundRepeat ? "true" : "false");

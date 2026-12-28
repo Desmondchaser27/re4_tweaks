@@ -995,6 +995,122 @@ static void WellLidFix()
 	}
 }
 
+// Character cloth and hair (Leon's jacket and hair, and every other model that uses these motion routines).
+// The cloth motion routines (0x674BA0, 0x676710, 0x677FE0) move each cloth part by newPos = pos + (pos - oldPos) * k + force * dt^2 style
+// steps once per tick. Three terms were written for one step per 30 FPS tick and did not scale with the frame time, so at 60 and 120 FPS
+// the jacket and hair flew out and stayed stretched:
+//  - gravity lowers the velocity by g * dt * (2 - dt), 1.75 times too strong over a 30 FPS step at 120 FPS,
+//  - the wind vector is added to the position every tick without dt (it has to move the position by wind * dt^2),
+//  - the damping factor k (0.5 to 0.75) is applied once per tick, so it damped 4 times as much per second at 120 FPS (it is now k^dt).
+// All three are the same as the original at 30 FPS.
+static float __cdecl ClothGravityFactor(float dt)
+{
+	// replaces "2.0 - dt"; the factor that multiplies g * dt
+	if (!re4t::cfg->bFixClothPhysics || !(dt > 0.0f) || dt >= 1.0f)
+		return 2.0f - dt;
+	return 1.0f;
+}
+
+static __declspec(naked) void ClothGravityStub()
+{
+	// st0 = dt on entry, st0 = factor on exit (what "fsubrl [2.0]" left there)
+	__asm
+	{
+		sub esp, 4
+		fstp dword ptr[esp]
+		call ClothGravityFactor
+		add esp, 4
+		ret
+	}
+}
+
+static float __cdecl ClothDampScale(float k)
+{
+	// replaces "k / dt" (k = damping factor of the part); velocity * dt is then added to the position
+	const float dt = GlobalPtr()->deltaTime_70;
+	if (!re4t::cfg->bFixClothPhysics || !(dt > 0.0f) || dt >= 1.0f || !(k > 0.0f))
+		return k / dt;
+	return powf(k, dt) / dt;
+}
+
+static __declspec(naked) void ClothDampStub()
+{
+	// st0 = k on entry, st0 = k^dt / dt on exit
+	__asm
+	{
+		sub esp, 4
+		fstp dword ptr[esp]
+		call ClothDampScale
+		add esp, 4
+		ret
+	}
+}
+
+typedef void(__cdecl* ClothVecAdd_t)(float*, float*, float*);
+static ClothVecAdd_t ClothVecAdd_orig = nullptr;
+
+static void __cdecl ClothWindAdd_Hook(float* dst, float* vec, float* src)
+{
+	const float dt = GlobalPtr()->deltaTime_70;
+	if (re4t::cfg->bFixClothPhysics && dt > 0.0f && dt < 1.0f)
+	{
+		const float s = dt * dt;
+		vec[0] *= s;
+		vec[1] *= s;
+		vec[2] *= s;
+	}
+	ClothVecAdd_orig(dst, vec, src);
+}
+
+static void ClothPhysicsFix()
+{
+	int gravity = 0, wind = 0, damping = 0;
+
+	// gravity: "fsubrl [0xB0E068] (2.0)" in the three motion routines, with the frame time on the FPU stack
+	static const uint32_t gravitySites[3] = { 0x674E9F, 0x6769AB, 0x67828C };
+	for (uint32_t a : gravitySites)
+	{
+		const uint8_t* b = (const uint8_t*)a;
+		if (b[0] != 0xDC || b[1] != 0x2D || *(const uint32_t*)(b + 2) != 0xB0E068)
+			continue;
+		injector::MakeCALL(a, ClothGravityStub, true);
+		injector::MakeNOP(a + 5, 1);
+		gravity++;
+	}
+
+	// wind: the vector add (0x407F81) that applies the wind vector to a cloth part position
+	static const uint32_t windSites[4] = { 0x674FFC, 0x6750DB, 0x67837F, 0x676AA4 };
+	for (uint32_t a : windSites)
+	{
+		const uint8_t* b = (const uint8_t*)a;
+		if (b[0] != 0xE8)
+			continue;
+		const uint32_t target = a + 5 + *(const int32_t*)(b + 1);
+		if (!ClothVecAdd_orig)
+			ClothVecAdd_orig = (ClothVecAdd_t)target;
+		else if ((uint32_t)ClothVecAdd_orig != target)
+			continue;
+		injector::MakeCALL(a, ClothWindAdd_Hook, true);
+		wind++;
+	}
+
+	// damping: "movl [GlobalPtr],%eax ; fdivs 0x70(%eax)" after "flds k" (flds -x(%ebp))
+	const uint8_t* base = (const uint8_t*)0x640000;
+	for (size_t i = 0; i + 11 < 0x50000; i++)
+	{
+		const uint8_t* b = base + i;
+		if (b[0] == 0xD9 && b[1] == 0x45 && b[3] == 0xA1 && *(const uint32_t*)(b + 4) == 0xC05F3C && b[8] == 0xD8 && b[9] == 0x70 && b[10] == 0x70)
+		{
+			const uint32_t a = (uint32_t)(b + 3);
+			injector::MakeCALL(a, ClothDampStub, true);
+			injector::MakeNOP(a + 5, 3);
+			damping++;
+		}
+	}
+
+	spd::log()->info("{} -> {} gravity, {} wind and {} damping site(s) patched", __FUNCTION__, gravity, wind, damping);
+}
+
 static void DoorSpeedFix()
 {
 	// Anchor: the swing's pi/7 step load. The door routines span about 0x5C4F80 - 0x5CC400, with this at 0x5CAC38
@@ -3016,6 +3132,7 @@ void re4t::init::FrameRateFixes()
 	ThrownSpinFix();
 	PuzzleDoorFix();
 	WellLidFix();
+	ClothPhysicsFix();
 
 	if (re4t::cfg->bVerboseLog)
 	{

@@ -110,6 +110,7 @@ public:
 	bool bFixTurningSpeed = true;
 	bool bFixQTE = true;
 	bool bFixAshleyBustPhysics = true;
+	bool bFixClothPhysics = true; // jacket and hair (and other cloth) swung too far and stayed stretched at 60/120FPS
 	bool bEnableFastMath = true;
 	bool bReplaceFramelimiter = true;
 	bool bFixBinocularZoomSpeed = true; // binocular zoom ran at a fixed speed per tick, so it was too fast at 60/120FPS

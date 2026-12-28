@@ -1292,6 +1292,19 @@ void cfgMenuRender()
 						ImGui::TextWrapped("Fixes difference between 30/60FPS on physics applied to Ashley.");
 					}
 
+					// FixClothPhysics
+					if ((OptionsFilter.PassFilter("FixClothPhysics") && OptionsFilter.IsActive()) || !OptionsFilter.IsActive())
+					{
+						ImGui_ColumnSwitch();
+
+						re4t::cfg->HasUnsavedChanges |= ImGui::Checkbox("FixClothPhysics", &re4t::cfg->bFixClothPhysics);
+
+						ImGui_ItemSeparator();
+
+						ImGui::Dummy(ImVec2(10, 10 * esHook._cur_monitor_dpi));
+						ImGui::TextWrapped("Fixes cloth and hair such as Leon's jacket swinging too far and staying stretched at 60/120FPS.");
+					}
+
 					// FixCompartmentsOpeningSpeed
 					if ((OptionsFilter.PassFilter("FixCompartmentsOpeningSpeed") && OptionsFilter.IsActive()) || !OptionsFilter.IsActive())
 					{
