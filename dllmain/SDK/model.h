@@ -243,7 +243,8 @@ struct MOTION_INFO
   struct SEQUENCE_DATA *pSeq_top_A8;
   // Seq_AC / Seq_old_B0: the current sequence key. Low word = position inside the animation in 1/64 frame units, high word = event bits of
   // the key. The sequencer (function bio4.exe+0x25FC30) copies Seq_AC into Seq_old_B0 every tick, and the game reads the event bits from
-  // Seq_old_B0. Note that FixSoundRepeat (AnimEventRepeatFix) replaces this copy and clears event bits on repeat ticks, except 0x8000.
+  // Seq_old_B0. Note that FixSoundRepeat (AnimEventRepeatFix) replaces this copy and on repeat ticks clears only
+  // the low event byte (em+0x28A, one-shot ids such as footsteps). The high byte (em+0x28B, bits 0x0100-0x8000) is kept, as it is read as state.
   // Event bit 0x8000 (bit 7 of the byte at +0xB3, em+0x28B on an enemy) is read as a state flag, not a one-shot event (estimate from
   // how it is used): see the knock-down notes on cEm in em.h.
   // Event bits with a known use on Ganados (estimates). These are held over several ticks and read as state, so they must not be cleared
@@ -251,6 +252,7 @@ struct MOTION_INFO
   //   0x0200  offers the forward kick on a stunned enemy (test at bio4.exe+0x76749 sets Be_flg_4B0 bit 0x40000000, see em10.h)
   //   0x0400  also sets that bit at bio4.exe+0x6C5E8 (state not identified)
   //   0x0400  climb window while r_no_0 is 0x01 and r_no_1 is 0x3C / 0x3D / 0x3F / 0x43 (see em10.h)
+  //   0x0400  also the airborne window of the gap jump (r_no_1 0x44): the handler turns collision off while it is set
   //   0x4000  while r_no_0 is 0x01 and r_no_1 is 0x43 (jump down): the landing check is skipped while set
   //   0x8000  pose flag, see above. If an enemy flickers or snaps, check that nothing has cleared or changed this or a similar bit.
   int32_t Seq_AC;
