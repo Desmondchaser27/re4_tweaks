@@ -1,11 +1,13 @@
 #pragma once
 #include "em.h"
 
-// Address legend for the hex numbers in these comments: they are absolute virtual addresses in bio4.exe (the Steam 2007 / Ultimate HD exe these were read from), the
-// same numbers a debugger shows. The image base is 0x400000, so the offset from the base is address - 0x400000 (function 0x677FE0 = bio4.exe+0x277FE0); the base is
-// already included, never add it again. Windows and Wine/Proton load the exe at that base, so the numbers are the same on both. 0x40xxxx-0x9Fxxxx are code (functions; the
-// small 0x40xxxx ones are mostly jump thunks to the real function); 0xB0xxxx-0xB2xxxx are read-only data (vtables, float/double constants, jump tables); 0xC0xxxx-0xC6xxxx are
-// global variables and static tables. Numbers such as 0x62914D0 or 0x63E67F0 are heap objects seen in one run and change per run. "+0x1C" style numbers are offsets inside a struct.
+// Address legend for the hex numbers in these comments. Addresses are written as bio4.exe+0x<offset>, the offset from the image base (the Steam 2007 / Ultimate HD exe
+// they were read from), so they can be typed straight into a debugger or memory tool (x32dbg, Cheat Engine, ...). An absolute address is the offset plus the image base
+// 0x400000, e.g. bio4.exe+0x277FE0 = 0x677FE0, which is also what a disassembler or the re4_tweaks code shows. Windows and Wine/Proton load the exe at that base, so the
+// numbers are the same on both. Offsets bio4.exe+0x1000 to +0x5FFFFF are code (functions; the small bio4.exe+0x1000 to +0xFFFF ones are mostly jump thunks to the real
+// function); bio4.exe+0x700000 to +0x72FFFF are read-only data (vtables, float/double constants, jump tables); bio4.exe+0x800000 to +0x86FFFF are global variables and
+// static tables. Heap objects seen in one run (for example 0x62914D0) are plain absolute addresses and change per run. "+0x1C" style numbers without bio4.exe are offsets
+// inside a struct.
 struct CLOTH_AT_SET
 {
 	uint16_t Type_0;
@@ -20,13 +22,13 @@ assert_size(CLOTH_AT_SET, 0x24);
 
 // Cloth/hair simulation settings, one per cloth group. Instances of this struct are static (global) variables in the game's data; Leon's three are at the addresses
 // below (absolute addresses in bio4.exe, not offsets; the cPlayer code passes their addresses as pointers). Confirmed from logs of the running game:
-// 0xC62E98 (Num 24, Flag 0x100), 0xC62F58 (Num 21, Flag 0x302, Gravity_3C 15.0, Rate_40 0.75, part ids 65 to 85 with parent/child links, per-part
-// max/wind lists) and 0xC63198 (Num 2, Flag 0x100, Gravity_3C 25.0, Rate_40 0.70, part ids 29 and 30, no neighbours, Max 0.10, WindRate 0.1: Leon's side packs).
-// All three are passed together by the function 0x754330 to the function 0x680570; which routine runs a given info depends on its layout (the packs use the pendulum variant in the function 0x677FE0,
-// which keeps each part at a fixed rope length from its anchor and limits the cone angle against the hang direction cloth_anchor_134). The instance is passed to the cloth motion routine functions 0x674BA0, 0x676710 and 0x677FE0
-// (args: cModel*/cEm*, CLOTH_INFO*, int), which run once per tick from the model motion update function 0x680570 (cPlayer vtable slot 21 -> function 0x754330).
+// bio4.exe+0x862E98 (Num 24, Flag 0x100), bio4.exe+0x862F58 (Num 21, Flag 0x302, Gravity_3C 15.0, Rate_40 0.75, part ids 65 to 85 with parent/child links, per-part
+// max/wind lists) and bio4.exe+0x863198 (Num 2, Flag 0x100, Gravity_3C 25.0, Rate_40 0.70, part ids 29 and 30, no neighbours, Max 0.10, WindRate 0.1: Leon's side packs).
+// All three are passed together by the function bio4.exe+0x354330 to the function bio4.exe+0x280570; which routine runs a given info depends on its layout (the packs use the pendulum variant in the function bio4.exe+0x277FE0,
+// which keeps each part at a fixed rope length from its anchor and limits the cone angle against the hang direction cloth_anchor_134). The instance is passed to the cloth motion routine functions bio4.exe+0x274BA0, bio4.exe+0x276710 and bio4.exe+0x277FE0
+// (args: cModel*/cEm*, CLOTH_INFO*, int), which run once per tick from the model motion update function bio4.exe+0x280570 (cPlayer vtable slot 21 -> function bio4.exe+0x354330).
 // Per part (cParts cloth variant, see model.h) each tick: old = pos; pos += moved root delta * Move_rate; velocity y -= gravity * dt * (2 - dt)
-// (2 - dt was a bug at 60/120 FPS, see FixClothPhysics); pos += velocity * dt; pos += wind vector (a global direction vector, 3 floats in the game's data at 0xC06AF8); distance constraints
+// (2 - dt was a bug at 60/120 FPS, see FixClothPhysics); pos += velocity * dt; pos += wind vector (a global direction vector, 3 floats in the game's data at bio4.exe+0x806AF8); distance constraints
 // to the neighbour parts; velocity = (pos - old) * damping / dt.
 // The fields with a pointer are per-part lists indexed like pPtbl_54; when the list is null the single value (Gravity_3C, Rate_40) is used.
 struct CLOTH_INFO
@@ -49,11 +51,11 @@ struct CLOTH_INFO
 	float Gravity_3C; // 25.0 seen on Leon's jacket
 	float Rate_40; // 0.5 seen
 	uint32_t Bundle_num_44;
-	float WindSin_48; // wind phase: += rand * 0xC06B20 * dt, then sin() is taken (confirmed), so it stays within -pi..pi; wind factor is (sin(phase + part offset) + 1)
+	float WindSin_48; // wind phase: += rand * bio4.exe+0x806B20 * dt, then sin() is taken (confirmed), so it stays within -pi..pi; wind factor is (sin(phase + part offset) + 1)
 	float Stretchy_4C; // 0.1 seen (estimate: how far parts may stretch beyond the rest length)
 	float Move_rate_50; // 0.5 seen; scale of the root movement carried to the parts each tick (confirmed)
 	cParts** pPtbl_54;
 	cEm* pEm_at_58;
-	uint32_t Flag_5C; // 0x1 skips part one-time setup (estimate), 0x20 skips the per part pass, 0x40 skips the wind phase update, 0x100 uses the fixed rate instead of the 0xB0DB90 based one, 0x200 wind vector enabled (all estimates)
+	uint32_t Flag_5C; // 0x1 skips part one-time setup (estimate), 0x20 skips the per part pass, 0x40 skips the wind phase update, 0x100 uses the fixed rate instead of the bio4.exe+0x70DB90 based one, 0x200 wind vector enabled (all estimates)
 };
 assert_size(CLOTH_INFO, 0x60);
