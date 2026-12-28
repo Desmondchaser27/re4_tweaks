@@ -970,6 +970,33 @@ static bool WellLidPatchWaits(uint8_t* fn, const int* offs, int count, int angOf
 	return true;
 }
 
+// Player gap jump fix (player action 0x13, routine at bio4.exe+0x3654F0).
+// Between ticks 5 and 15 (30 FPS ticks; its own timer at +0x408 counts with deltaTime) the game moves Leon by a tenth of the height
+// difference between the two ledges (+0x7B4) on EVERY tick, so above 30 FPS he rose or fell 2x/4x too far and was snapped onto the
+// ledge at landing. Scale each step by deltaTime (1 at 30 FPS, so no change there).
+static void PlayerGapJumpFix()
+{
+	// fld dword ptr [esi+7B4h] / fmul qword ptr [0.1] / fadd dword ptr [esi+98h] / fstp dword ptr [esi+98h]
+	auto pattern = hook::pattern("D9 86 B4 07 00 00 DC 0D ? ? ? ? D8 86 98 00 00 00 D9 9E 98 00 00 00");
+	if (pattern.count_hint(1).empty())
+	{
+		spd::log()->info("{} -> pattern not found", __FUNCTION__);
+		return;
+	}
+
+	struct GapJumpHeightStep
+	{
+		void operator()(injector::reg_pack& regs)
+		{
+			uint8_t* pl = (uint8_t*)regs.esi;
+			const float scale = re4t::cfg->bFixMovingGeometrySpeed ? GlobalPtr()->deltaTime_70 : 1.0f;
+			*(float*)(pl + 0x98) += *(float*)(pl + 0x7B4) * 0.1f * scale;
+		}
+	}; injector::MakeInline<GapJumpHeightStep>(pattern.get(0).get<uint8_t>(0), pattern.get(0).get<uint8_t>(24));
+
+	spd::log()->info("{} -> gap jump height step scaled by frame time", __FUNCTION__);
+}
+
 static void WellLidFix()
 {
 	// Chief's House: the wait calls after the first wait loop (which only waits for the trigger)
@@ -3131,6 +3158,7 @@ void re4t::init::FrameRateFixes()
 	ThrownSpinFix();
 	PuzzleDoorFix();
 	WellLidFix();
+	PlayerGapJumpFix();
 	ClothPhysicsFix();
 
 	if (re4t::cfg->bVerboseLog)
