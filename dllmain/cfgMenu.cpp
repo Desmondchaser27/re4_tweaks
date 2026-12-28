@@ -1328,8 +1328,8 @@ void cfgMenuRender()
 						ImGui_ItemSeparator();
 
 						ImGui::Dummy(ImVec2(10, 10 * esHook._cur_monitor_dpi));
-						ImGui::TextWrapped("Fixes the behavior of enemies when using framerates above 30FPS: how fast they turn, getting stuck repeating their animation when climbing over obstacles, and failing to jump down from ledges.");
-						ImGui::TextWrapped("The climbing and jumping fixes also need FixSoundRepeat enabled. Has no effect at 30FPS. Turn off to get the original behavior.");
+						ImGui::TextWrapped("Fixes the behavior of enemies when using framerates above 30FPS: how fast they turn, getting stuck repeating their animation when climbing over obstacles, failing to jump down from ledges, and stunned enemies offering the roundhouse kick instead of the forward kick.");
+						ImGui::TextWrapped("Has no effect at 30FPS. Turn off to get the original behavior.");
 					}
 
 					// FixEnemyPhysicsAtHigherFPS

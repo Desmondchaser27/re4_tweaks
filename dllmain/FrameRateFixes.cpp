@@ -318,7 +318,9 @@ struct StunKickEventTest
 	void operator()(injector::reg_pack& regs)
 	{
 		uint8_t* em = (uint8_t*)regs.esi;
-		if (em[0x287] & EventBit)
+		// +0x28B is the copy the game reads, +0x287 the unfiltered one. With the option off, keep the original test.
+		const uint8_t events = em[re4t::cfg->bFixEnemyBehaviorAtHigherFPS ? 0x287 : 0x28B];
+		if (events & EventBit)
 			*(uint32_t*)(em + 0x4B0) |= 0x40000000;
 	}
 };
