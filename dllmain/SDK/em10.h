@@ -3,6 +3,17 @@
 #include "cloth.h"
 #include "obj.h"
 
+// Routine states seen on Ganados, written as r_no_0_FC.r_no_1_FD. Meanings come from play-test logs and are estimates.
+//   1.16          turning
+//   1.21          attacking
+//   1.30 / 1.31   lying on the ground / getting up
+//   1.60, 1.61, 1.63  climbing over an obstacle
+//   1.67          jumping down from a ledge
+//   2.1           knocked back
+//   2.4           launched by a kick, and landing
+//   2.9           recovering from a hit
+//   3.x           dying / dead (3.3: resting corpse)
+// Animation event bits these states read are listed on MOTION_INFO::Seq_old_B0 in model.h.
 class cEm10 : cEm
 {
 public:
@@ -20,6 +31,10 @@ public:
 	Vec Goto_pos_48C;
 	Vec Scale_498;
 	Vec Campos_4A4;
+	// Be_flg_4B0 bits seen so far (estimates, other bits unknown):
+	//   0x20000    climb window, set while animation event bit 0x0400 is active
+	//   0x11000    when either is set, the world collision flags (em+0x2CE) are cleared for the step
+	//   0x1000010  set in many places while animation event bit 0x8000 is set (what each of the two bits does is unknown)
 	uint32_t Be_flg_4B0;
 	float Timer_4B4;
 	float Timer2_4B8;
