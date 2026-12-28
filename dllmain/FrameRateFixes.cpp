@@ -307,6 +307,36 @@ static void GanadoClimbCollisionFix()
 // kicks, hay pickups, enemy swings etc. consume and clear) into +0xB0 on EVERY tick. At 30 FPS the key changes every tick, so
 // each event is seen once. At 60/120 FPS the key stays the same for 2/4 ticks, the event gets re-armed each of those ticks
 // and its sound plays 2-4 times. Only copy it again when the key entry has changed since the last copy for that sequencer.
+// Kick choice fix.
+// A stunned Ganado offers Leon the forward kick while bit 30 of em+0x4B0 is set, and the roundhouse kick otherwise. The bit is
+// cleared every tick and set again from an animation event bit in em+0x28B. AnimEventRepeatFix clears event bits on the ticks
+// that repeat a key, so at 60/120 FPS the bit was mostly off and the roundhouse was offered. Test the sequencer's unfiltered
+// copy of the key entry (+0xAC, so em+0x287) at these two sites instead, which matches what the game sees at 30 FPS.
+template <uint8_t EventBit>
+struct StunKickEventTest
+{
+	void operator()(injector::reg_pack& regs)
+	{
+		uint8_t* em = (uint8_t*)regs.esi;
+		if (em[0x287] & EventBit)
+			*(uint32_t*)(em + 0x4B0) |= 0x40000000;
+	}
+};
+
+template <uint8_t EventBit>
+static void StunKickEventFix(const char* patternStr)
+{
+	auto pattern = hook::pattern(patternStr);
+	if (pattern.count_hint(1).empty())
+	{
+		spd::log()->info("{} -> pattern not found (event bit {:#x})", __FUNCTION__, EventBit);
+		return;
+	}
+	// test byte ptr [esi+28Bh], bit / jz / or dword ptr [esi+4B0h], 40000000h
+	injector::MakeInline<StunKickEventTest<EventBit>>(pattern.get(0).get<uint8_t>(0), pattern.get(0).get<uint8_t>(19));
+	spd::log()->info("{} -> stunned enemy kick fix applied (event bit {:#x})", __FUNCTION__, EventBit);
+}
+
 static void AnimEventRepeatFix()
 {
 	auto pattern = hook::pattern("8B 91 AC 00 00 00 89 91 B0 00 00 00 8B 91 A8 00 00 00");
@@ -3097,6 +3127,8 @@ void re4t::init::FrameRateFixes()
 	AngleApproachFix();
 	HitSoundOnce_Install();
 	AnimEventRepeatFix(); // replaces the old SeConsume_Install() sound filter
+	StunKickEventFix<0x02>("F6 86 8B 02 00 00 02 74 0A 81 8E B0 04 00 00 00 00 00 40");
+	StunKickEventFix<0x04>("F6 86 8B 02 00 00 04 74 0A 81 8E B0 04 00 00 00 00 00 40");
 	GanadoClimbCollisionFix();
 	DoorSpeedFix();
 	ThrownSpinFix();
