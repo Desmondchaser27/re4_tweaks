@@ -77,6 +77,27 @@ public:
 		{
 			PBOMB_INFO Bomb_128;
 		};
+		// Cloth/hair variant: parts driven by the cloth motion routines (see CLOTH_INFO in cloth.h), e.g. Leon's jacket and hair (parts 66-109).
+		// Layout recovered from the motion routines 0x674BA0/0x676710/0x677FE0 and the cParts constructor 0x65B330. Names are estimates unless noted.
+		struct
+		{
+			uint32_t cloth_unk_128; // zeroed by the constructor, use unknown
+			uint8_t emunk_12C[4]; // 0x12D (u16) and 0x12F (u8) are zeroed by the constructor
+			uint32_t cloth_unk_130; // zeroed by the constructor, use unknown
+			Vec cloth_anchor_134; // local offset transformed by the part matrix (0x40DD32); probably where the cloth hangs from the parent (estimate)
+			float cloth_rest_left_140; // rest length to the pLeft_8 neighbour, used as (rest / length - 0.5) in the distance constraint (estimate, fairly sure)
+			float cloth_rest_right_144; // same for the pRight_C neighbour (estimate, fairly sure)
+			float cloth_rest_upleft_148; // same for the pUpLeft_10 neighbour (estimate, not seen in code yet)
+			float cloth_rest_upright_14C; // same for the pUpRight_14 neighbour (estimate, not seen in code yet)
+			Vec cloth_vel_150; // velocity = (pos - old pos) * damping / dt (confirmed from logs: ratio equals the part damping at 30 FPS); +0x154 (y) also has gravity subtracted every tick
+			Vec cloth_pos_15C; // simulated position, advanced by cloth_vel_150 * dt every tick (confirmed)
+			Vec cloth_pos_old_168; // previous simulated position, copied from cloth_pos_15C at the start of each tick (confirmed)
+			Vec cloth_unk_174; // read in the wind code (flds 0x174), meaning unknown
+			uint8_t emunk_180[12];
+			Vec cloth_pin_pos_18C; // position the part is reset to when cloth_pinned_199 bit 0 is set (estimate)
+			uint8_t cloth_moved_198; // cleared for every part at the start of each tick; bit 0 set -> gravity is scaled by 0xB0E808 (estimate)
+			uint8_t cloth_pinned_199; // bit 0: part is pinned/fixed to cloth_pin_pos_18C and skips the simulation (estimate)
+		};
 	};
 	uint32_t flag_1C0;
 	uint8_t unk_1C4[20];
