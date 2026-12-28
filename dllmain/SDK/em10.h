@@ -23,6 +23,25 @@
 class cEm10 : cEm
 {
 public:
+	// Ganado routines while r_no_0_FC == Routine0::Move (bio4.exe 1.0.6 virtual addresses).
+	// Dispatcher 0x429050 indexes a table at 0xBF29C8 by r_no_1_FD, 8 bytes per entry: {fn called first, fn called second};
+	// 0x429090 is an empty stub. r_no_2_FE is the step inside a routine. A routine is set by writing r_no_0..3 as one
+	// dword at +0xFC (0x3C01 = Move, routine 60, step 0). Only observed values are listed; names are estimates.
+	enum class Routine1 : uint8_t
+	{
+		Attack = 21,       // attack (guess from traces)
+		LieDown = 30,      // lying on the ground (likely)
+		GetUp = 31,        // getting up (likely)
+		ClimbOver = 60,    // handler 0x468100: climbs an obstacle, carried by root motion (certain)
+		Obstacle61 = 61,   // handler 0x4682C0: obstacle response, which obstacle is unknown
+		Obstacle63 = 63,   // handler 0x4688A0: obstacle response that uses pWindow_6A4 (guess: window)
+		JumpDown = 67,     // handler 0x46A070: jump down from a ledge (certain)
+		JumpGap = 68,      // handler 0x46A7C0: jump across a gap; event 0x0400 = airborne (collision off), 0x0100 = landing check
+	};
+	// Obstacle responses are chosen by 0x453830 from the result of the probe 0x453500 (runs when ftol(HoseiCnt_734) % 15 == 10):
+	// 1 -> routine 60, 2 -> 67 (with r_no_3 = 1), 3 -> 63, 4 -> 61.
+	// Routines 61 / 63, step 1: event bits in em+0x28B end the routine (0x01, 0x20) or allow the next step (0x04).
+
 	Vec TmpV_408;
 	Vec St_pos_414;
 	Vec Keep_pos_420;
