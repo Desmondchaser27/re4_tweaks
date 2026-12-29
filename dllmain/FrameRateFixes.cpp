@@ -2,6 +2,7 @@
 #include <cmath>
 #include <iostream>
 #include <map>
+#include <unordered_map>
 #include <vector>
 #include "dllmain.h"
 #include "Game.h"
@@ -2543,6 +2544,81 @@ static void AngleApproachFix()
 	spd::log()->info("{} -> enemy eased turn scaled by deltaTime", __FUNCTION__);
 }
 
+// Flickering lights (torches, fires) change once per tick, so they flicker 2x / 4x faster at 60 / 120 FPS. Two sources:
+//   - light move Id 1 (bio4.exe+0x251290) adds a new random offset to the light colour on every tick;
+//   - light move Id 5 (bio4.exe+0x251700) and an effect routine (bio4.exe+0x2F6EB0) read the next brightness from a byte
+//     table on every tick (cFlickerSeq).
+// Both now change once per 30 FPS step.
+static uint32_t FlickerTicksPerStep()
+{
+	const float dt = GlobalPtr()->deltaTime_70;
+	if (!re4t::cfg->bFixMovingGeometrySpeed || !(dt > 0.0f) || dt >= 1.0f)
+		return 1;
+	return (uint32_t)(1.0f / dt + 0.5f);
+}
+
+static uint8_t(__cdecl* FlickerRandom)() = nullptr;
+
+struct LightJitterRandomHook
+{
+	void operator()(injector::reg_pack& regs)
+	{
+		const uint32_t ticks = FlickerTicksPerStep();
+		if (ticks == 1)
+		{
+			regs.eax = FlickerRandom();
+			return;
+		}
+
+		// keep each light's random value for the whole step (esi = cLight)
+		static std::unordered_map<uint32_t, std::pair<uint32_t, uint8_t>> held;
+		const uint32_t step = GlobalPtr()->frameCounter_530C / ticks;
+		auto it = held.find(regs.esi);
+		if (it == held.end() || it->second.first != step)
+			it = held.insert_or_assign(regs.esi, std::make_pair(step, FlickerRandom())).first;
+		regs.eax = it->second.second;
+	}
+};
+
+typedef uint8_t(__fastcall* FlickerSeqNext_t)(cFlickerSeq* seq, void* unused);
+static FlickerSeqNext_t FlickerSeqNext_orig = nullptr;
+
+static uint8_t __fastcall FlickerSeqNext_Hook(cFlickerSeq* seq, void* unused)
+{
+	const uint32_t ticks = FlickerTicksPerStep();
+	uint8_t* const cursor = seq->cursor_4;
+	const uint8_t value = FlickerSeqNext_orig(seq, unused);
+
+	// only move on at the last tick of a step, the earlier ticks just look at the next value
+	if (ticks > 1 && GlobalPtr()->frameCounter_530C % ticks != ticks - 1)
+		seq->cursor_4 = cursor;
+	return value;
+}
+
+static void LightFlickerFix()
+{
+	auto jitter = hook::pattern("0F BE 7E 7C E8 ? ? ? ? 0F B6 C0");
+	auto lightSeq = hook::pattern("8D 4E 78 E8 ? ? ? ? 3C FF");
+	auto espSeq = hook::pattern("8D 4E 13 E8 ? ? ? ? 3C FF");
+	if (jitter.size() != 1 || lightSeq.size() != 1 || espSeq.size() != 1)
+	{
+		spd::log()->info("{} -> pattern matches: {} {} {} / 1 1 1, not applied", __FUNCTION__, jitter.size(), lightSeq.size(), espSeq.size());
+		return;
+	}
+
+	uint8_t* jitterCall = jitter.get(0).get<uint8_t>(4);
+	ReadCall(jitterCall, FlickerRandom);
+	injector::MakeInline<LightJitterRandomHook>(jitterCall, jitterCall + 5);
+
+	uint8_t* lightCall = lightSeq.get(0).get<uint8_t>(3);
+	uint8_t* espCall = espSeq.get(0).get<uint8_t>(3);
+	ReadCall(lightCall, FlickerSeqNext_orig);
+	InjectHook(lightCall, FlickerSeqNext_Hook, HookType::Call);
+	InjectHook(espCall, FlickerSeqNext_Hook, HookType::Call);
+
+	spd::log()->info("{} -> light flicker runs in 30 FPS steps", __FUNCTION__);
+}
+
 void re4t::init::FrameRateFixes()
 {
 	// Fix the speed of falling items
@@ -4196,6 +4272,7 @@ void re4t::init::FrameRateFixes()
 	DoorSpeedFix();
 	DoorFallFix();
 	HarpoonFix();
+	LightFlickerFix();
 	LaserDotFix();
 	ThrownSpinFix();
 	RackFix();
