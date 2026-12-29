@@ -253,6 +253,7 @@ All addresses are static code addresses in bio4.exe (image base 0x400000, no rel
 - SDK: dllmain/SDK/scriptTask.h (local, untracked) holds all of the above; etcObj.h notes the lid is a cParts. Both compile (checked 17:03, build not deployed).
 
 ## Cloth motion (Leon jacket/hair, 2026-12-27; fixed in PR #17)
+- Stepping fix (2026-12-29, replaces the per-term patches of PR 17/19/47): hook the thunks 0x40AAF1 / 0x40B285 / 0x40D22E (all callers), run with deltaTime 1, keep part state (cParts +0x150..0x19C), wind phase (info+0x48), root old pos (part 0 +0x7C) and model+0x3EC movement only once per 30 FPS frame; draw between the last two kept steps (a guessed next step jittered the side packs) by blending the hang direction at the pose subtracts 0x676016 / 0x677983 / 0x679385. Model flag 0x200000 (+4) = reset to rest pose (0x674960), so that step must be kept. 0x679A20 has no callers.
 - Motion routines (estimates): 0x674BA0, 0x676710, 0x677FE0 (args: model, CLOTH_INFO*, int); reached from cPlayer vtable slot 21 -> 0x754330 -> 0x680570. They run once per tick per cloth info (Leon has two, 0xC62E98 and 0xC62F58).
 - Per cloth part (cParts +0x150..0x170): +0x150 vec3 velocity (= (pos - old) * k / dt), +0x15C pos, +0x168 old pos. New pos = pos + vel*dt (+ root delta, wind, constraints). Damping k = 0.5 to 0.75 per part (list at info+0x24 or info+0x40).
 - Info fields seen: +0x48 wind phase (advances by rand*c*dt, then sin), +0x5C flags, +0x3C 25.0, +0x40 0.5, +0x4C 0.1, +0x50 0.5.
@@ -332,3 +333,6 @@ While +0x4B0 & 0x11000 the collision step call is skipped, so a hook on it does 
 - bio4.exe+0x1E5EB0: sprite particle update loop (call at +0x23E6DE); own 30 Hz accumulator 0xC543E0; every tick only for +0x20 & 0x1000000 or +0xFB == 8. Manager *0xC53660, pool +0xC5E0, count +0xC5E8, stride 0x168; age u16 +0xBA, life +0xB8; base update +0x206A00, colour fade +0x202390 (certain).
 - Flames (type 0 effect entries emit them; forcing type 0 every tick stacked more flame layers). Test build "SpriteSmooth" interpolates pos/size/colour between steps; untested in game. Dropped by the user; test source removed, never committed.
 - 2026-12-28 result: zeroing particle alpha (+0x98) hides all flame sprites (certain), but interpolating pos/size/rot/colour showed no visible change (user). Over 16 ticks at 120 FPS most sprites have constant pos/size/colour/+0xAC; only age advances. So the choppiness is likely the flipbook frame (likely; where the draw picks the frame from is not found). Next: find it in the draw path (+0x206D80) and crossfade frames.
+
+## Animation transition blend (2026-12-29)
+- 0x65F070 (thunk 0x409895, callers 0x662D61 / 0x663208): decrements MOTION_INFO+0xC5 (0x65F0BC) once per call, blends each part's hokan_mat toward the new pose by (C4-C5)/C4 (stored at 0x65F0F0), writes the result back to hokan_mat. Tick-bound; MotionBlendFix steps it at 30 FPS with fractional shares.

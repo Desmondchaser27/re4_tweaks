@@ -32,7 +32,11 @@ assert_size(CLOTH_AT_SET, 0x24);
 // The fields with a pointer are per-part lists indexed like pPtbl_54; when the list is null the single value (Gravity_3C, Rate_40) is used.
 // Other instances: the merchant (cEm18) keeps one at em+0x664 (27 parts, damping 0.8, Stretchy_4C 0.05, Bundle_num_44 4), set up by bio4.exe+0x1B0D30 and run each tick by
 // bio4.exe+0x1B0E30. Flag +0x198 bit 0 on a part (collision) multiplies its damping by 0.3 for that tick.
-// The last loop of bio4.exe+0x277FE0 turns each part's matrix (+0xC) toward pos (+0x15C) - anchor (+0x70); a child's anchor is its parent's position.
+// The last loop of each motion routine turns each part's matrix (+0xC) toward pos (+0x15C) - anchor (+0x70); a child's anchor is its parent's position (pParent_18
+// holds the parent's part id, 0xFF = none). The vector subtract calls of that step are at bio4.exe+0x276016, +0x277983 and +0x279385.
+// Every caller reaches the routines through the jumps at bio4.exe+0xAAF1, +0xB285 and +0xD22E (hooked by ClothPhysicsFix to run them in 30 FPS steps);
+// the similar routine at bio4.exe+0x279A20 (jump at +0x233D) has no callers. The root movement is taken from part 0 (world_70 - world_old_7C), or from
+// model +0x3EC when bit 0 of +0x3E8 is set. Model be_flag bit 0x200000 asks for a reset to the rest pose (bio4.exe+0x274960).
 struct CLOTH_INFO
 {
 	uint32_t Num_0;
