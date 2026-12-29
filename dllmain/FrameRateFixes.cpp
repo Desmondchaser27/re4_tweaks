@@ -1240,6 +1240,150 @@ static void ClothPhysicsFix()
 	spd::log()->info("{} -> {} gravity, {} wind and {} damping site(s) patched", __FUNCTION__, gravity, wind, damping);
 }
 
+// Del Lago harpoon aim: while the spear is out the stick values arrive multiplied by deltaTime.
+// No STA_PL_SPEAR_SET check here: the aim code runs before the game sets it for the frame
+static float HarpoonStickDelta()
+{
+	return re4t::cfg->bFixTurningSpeed ? float(GlobalPtr()->deltaTime_70) : 1.0f;
+}
+
+// Fixed per-tick aim steps used for button input (and by stick values within +-15), one instance per load site
+template <int N> struct HarpoonAimStep
+{
+	static inline float* src;
+	void operator()(injector::reg_pack& regs)
+	{
+		float step = *src * HarpoonStickDelta();
+		_asm {fld step}
+	}
+};
+
+// The aim code takes stick values within +-15 as "no analog input"; full tilt is only 15 at 120FPS
+struct HarpoonAimWindowY
+{
+	void operator()(injector::reg_pack& regs)
+	{
+		regs.ecx = int(float(int(regs.eax)) / HarpoonStickDelta()) + 15;
+		regs.ebx = 2;
+	}
+};
+
+struct HarpoonAimWindowX
+{
+	static inline int* src;
+	void operator()(injector::reg_pack& regs)
+	{
+		regs.edx = int(float(*src) / HarpoonStickDelta()) + 15;
+	}
+};
+
+// Del Lago boat sway: phase steps (pi/10, pi/9) and a 0.96 amplitude decay, all applied once per tick
+template <int N> struct BoatSwayStep
+{
+	static inline double* src;
+	void operator()(injector::reg_pack& regs)
+	{
+		double step = *src;
+		if (re4t::cfg->bFixMovingGeometrySpeed)
+			step *= GlobalPtr()->deltaTime_70;
+		_asm {fadd step}
+	}
+};
+
+struct BoatSwayDecay
+{
+	static inline float* src;
+	void operator()(injector::reg_pack& regs)
+	{
+		float decay = *src;
+		if (re4t::cfg->bFixMovingGeometrySpeed)
+			decay = std::pow(decay, float(GlobalPtr()->deltaTime_70));
+		_asm {fld decay}
+	}
+};
+
+template <typename T> static void HookFpuLoad(uint8_t* addr)
+{
+	T::src = *(decltype(T::src)*)(addr + 2);
+	injector::MakeInline<T>(addr, addr + 6);
+}
+
+// The pad aim code spawns the red crosshair effect every tick, but the effect lives for one 30FPS step,
+// so copies pile up at higher framerates. Spawn it once per 30FPS step instead
+static int(__cdecl* HarpoonCrosshair_orig)(int, int, const float*, int, int, int, int, int, int, int);
+static int __cdecl HarpoonCrosshair_hook(int a1, int a2, const float* a3, int a4, int a5, int a6, int a7, int a8, int a9, int a10)
+{
+	static float elapsed = 0.0f;
+	static uint32_t lastFrame = 0;
+
+	const uint32_t frame = *(uint32_t*)((uint8_t*)GlobalPtr() + 0x530C);
+	elapsed += GlobalPtr()->deltaTime_70;
+	if (frame - lastFrame > 1 || !re4t::cfg->bFixTurningSpeed)
+		elapsed = 1.0f; // just started aiming
+	lastFrame = frame;
+
+	if (elapsed < 1.0f)
+		return 0;
+
+	elapsed -= 1.0f;
+	return HarpoonCrosshair_orig(a1, a2, a3, a4, a5, a6, a7, a8, a9, a10);
+}
+
+static void HarpoonFix()
+{
+	auto winY = hook::pattern("8D 48 0F BB 02 00 00 00 83 F9 1E");
+	auto winX = hook::pattern("8B 15 ? ? ? ? 83 C2 0F 83 FA 1E 0F 87 C1 00 00 00");
+	auto stepY = hook::pattern("F7 02 00 00 00 80 75 1D D9 05 ? ? ? ? EB 5D A1 ? ? ? ? F7 00 00 00 00 80 74 08 D9 05 ? ? ? ? EB 48 D9 05");
+	auto stepX = hook::pattern("84 C0 74 08 D9 05 ? ? ? ? EB 06 D9 05 ? ? ? ? D9 5D 08 D9 86 64 05 00 00");
+	auto sway = hook::pattern("D9 05 ? ? ? ? D9 1C 24 53 53 E8 ? ? ? ? D9 86 28 04 00 00 DC 05 ? ? ? ? 8D 55 C0 52 8D 45 CC D9 9E 28 04 00 00 50 D9 86 30 04 00 00 DC 05");
+
+	if (winY.size() == 1 && winX.size() == 1 && stepY.size() == 1 && stepX.size() == 1)
+	{
+		uint8_t* wy = winY.get_first<uint8_t>(0);
+		injector::MakeInline<HarpoonAimWindowY>(wy, wy + 8);
+
+		uint8_t* wx = winX.get_first<uint8_t>(0);
+		HarpoonAimWindowX::src = *(int**)(wx + 2);
+		injector::MakeInline<HarpoonAimWindowX>(wx, wx + 9);
+
+		uint8_t* y = stepY.get_first<uint8_t>(0);
+		HookFpuLoad<HarpoonAimStep<0>>(y + 8);
+		HookFpuLoad<HarpoonAimStep<1>>(y + 29);
+		HookFpuLoad<HarpoonAimStep<2>>(y + 37);
+
+		uint8_t* x = stepX.get_first<uint8_t>(0);
+		HookFpuLoad<HarpoonAimStep<3>>(x + 4);
+		HookFpuLoad<HarpoonAimStep<4>>(x + 12);
+
+		spd::log()->info("{} -> harpoon aim speed fix applied", __FUNCTION__);
+	}
+	else
+		spd::log()->error("{} -> aim patterns found {}/{}/{}/{} times, not patching", __FUNCTION__,
+			winY.size(), winX.size(), stepY.size(), stepX.size());
+
+	if (sway.size() == 1)
+	{
+		uint8_t* a = sway.get_first<uint8_t>(0);
+		HookFpuLoad<BoatSwayDecay>(a);
+		HookFpuLoad<BoatSwayStep<0>>(a + 22);
+		HookFpuLoad<BoatSwayStep<1>>(a + 48);
+		spd::log()->info("{} -> boat sway fix applied", __FUNCTION__);
+	}
+	else
+		spd::log()->error("{} -> boat sway pattern found {} times, not patching", __FUNCTION__, sway.size());
+
+	auto cross = hook::pattern("6A 00 51 6A 35 6A 00 6A 06 6A 0F 6A 00 50 6A FF 6A 00 E8");
+	if (cross.size() == 1)
+	{
+		uint8_t* call = cross.get_first<uint8_t>(18);
+		ReadCall(call, HarpoonCrosshair_orig);
+		InjectHook(call, HarpoonCrosshair_hook);
+		spd::log()->info("{} -> harpoon crosshair fix applied", __FUNCTION__);
+	}
+	else
+		spd::log()->error("{} -> crosshair pattern found {} times, not patching", __FUNCTION__, cross.size());
+}
+
 static void DoorSpeedFix()
 {
 	// Anchor: the swing's pi/7 step load. The door routines span about 0x5C4F80 - 0x5CC400, with this at 0x5CAC38
@@ -3075,6 +3219,32 @@ void re4t::init::FrameRateFixes()
 			injector::MakeInline<TurnSpeedAdd>(pattern.count(4).get(i).get<uint32_t>(0), pattern.count(4).get(i).get<uint32_t>(6));
 	}
 
+	// Del Lago harpoon: while the spear is out the game multiplies the stick values by deltaTime, but still needs them
+	// to exceed 30 to set the stick direction bits (full tilt: 63 at 30FPS, 31 at 60FPS, 15 at 120FPS). Scale the 30 too
+	{
+		struct StickDirDeadzone
+		{
+			void operator()(injector::reg_pack& regs)
+			{
+				float deadzone = 30.0f;
+				if (re4t::cfg->bFixTurningSpeed &&
+					FlagIsSet(GlobalPtr()->flags_STATUS_0_501C, uint32_t(Flags_STATUS::STA_PL_SPEAR_SET)))
+					deadzone *= GlobalPtr()->deltaTime_70;
+
+				_asm {fld deadzone}
+			}
+		};
+
+		auto pattern = hook::pattern("D9 05 ? ? ? ? D9 C2 DE CB D9 C1 DE CA");
+		if (pattern.size() == 1)
+		{
+			injector::MakeInline<StickDirDeadzone>(pattern.get_first<uint8_t>(0), pattern.get_first<uint8_t>(6));
+			spd::log()->info("{} -> harpoon stick direction fix applied", __FUNCTION__);
+		}
+		else
+			spd::log()->error("{} -> harpoon stick pattern found {} times, not patching", __FUNCTION__, pattern.size());
+	}
+
 	// Mercenaries: fix doubling of the village stage's passive difficulty gain in 60fps NTSC mode
 	{
 		static float fMercsDeltaTimer = 0.0F;
@@ -3222,6 +3392,7 @@ void re4t::init::FrameRateFixes()
 	StunKickEventFix<0x04>("F6 86 8B 02 00 00 04 74 0A 81 8E B0 04 00 00 00 00 00 40");
 	GanadoClimbCollisionFix();
 	DoorSpeedFix();
+	HarpoonFix();
 	ThrownSpinFix();
 	PuzzleDoorFix();
 	WellLidFix();
