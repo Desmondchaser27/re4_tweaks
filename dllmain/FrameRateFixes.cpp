@@ -1134,6 +1134,95 @@ static bool WellLidPatchWaits(uint8_t* fn, const int* offs, int count, int angOf
 	return true;
 }
 
+// Hiding place lids (the garbage bins Ashley climbs into). Same kind of script as the well lids: move the lid's angle a fixed step, wait(1),
+// repeat, so above 30 FPS it opened and slammed shut 2x/4x too fast. Each wait now lasts one 30 FPS frame, with the angle blended in between.
+// The lid object differs per room and copy, but both functions keep it in esi. A third script of this kind (bio4.exe+0x4203D0) already
+// scales its steps by the frame time and is left alone.
+static void __cdecl HideLidWait(uint8_t* obj, int angOff, int n, uint32_t site)
+{
+	struct Prev { uint8_t* part; uint32_t site; float ang; ULONGLONG time; };
+	static Prev s_prev = {};
+	const float dt = GlobalPtr()->deltaTime_70;
+	uint8_t* part = obj ? *(uint8_t**)(obj + 0xF4) : nullptr;
+	if (!re4t::cfg->bFixMovingGeometrySpeed || n != 1 || !(dt > 0.0f && dt < 1.0f) || !part)
+	{
+		s_wellLidWait(n);
+		return;
+	}
+	const int ticks = std::max(1, (int)std::floor(1.0f / dt + 0.5f));
+	float* ang = (float*)(part + angOff);
+	const float a1 = *ang;
+	// the previous step only counts if it ended just now; otherwise it is left over from an earlier opening or closing
+	const bool sameRun = s_prev.part == part && s_prev.site == site && GetTickCount64() - s_prev.time < 100;
+	const float a0 = sameRun ? s_prev.ang : a1;
+	for (int i = 1; i <= ticks; i++)
+	{
+		*ang = a0 + (a1 - a0) * (float)i / (float)ticks;
+		s_wellLidWait(n);
+	}
+	s_prev = { part, site, a1, GetTickCount64() };
+}
+
+// Replacements for "call wait" inside the lid scripts: pass on the lid object (esi), the wait length and the call site.
+static void __declspec(naked) HideLidWaitZ_Hook()
+{
+	__asm
+	{
+		push dword ptr [esp]     // call site
+		push dword ptr [esp + 8] // n
+		push 0xA8                // cParts ang.z
+		push esi
+		call HideLidWait
+		add esp, 16
+		ret
+	}
+}
+
+static void __declspec(naked) HideLidWaitX_Hook()
+{
+	__asm
+	{
+		push dword ptr [esp]     // call site
+		push dword ptr [esp + 8] // n
+		push 0xA0                // cParts ang.x
+		push esi
+		call HideLidWait
+		add esp, 16
+		ret
+	}
+}
+
+static void HideLidFix()
+{
+	struct Script { const char* pattern; int openWait; int closeWait; void(*hook)(); };
+	const Script scripts[] = {
+		{ "55 8B EC 56 6A 55 E8 ? ? ? ? 83 C4 04 6A 00 8B F0 83 4E 04 20 83 7D 08 00", 0x77, 0x11B, HideLidWaitZ_Hook },
+		{ "55 8B EC 56 50 E8 ? ? ? ? 83 C4 04 6A 00 8B F0 83 4E 04 20 83 7D 08 00", 0x78, 0x11C, HideLidWaitX_Hook },
+	};
+	for (const Script& script : scripts)
+	{
+		auto pattern = hook::pattern(script.pattern);
+		if (pattern.size() == 0)
+			spd::log()->info("{} -> lid script not found, not applied", __FUNCTION__);
+		for (size_t i = 0; i < pattern.size(); i++)
+		{
+			uint8_t* fn = pattern.get(i).get<uint8_t>(0);
+			uint8_t* open = fn + script.openWait;
+			uint8_t* close = fn + script.closeWait;
+			const WaitFn wait = *open == 0xE8 ? (WaitFn)injector::GetBranchDestination(open).as_int() : nullptr;
+			if (!wait || *close != 0xE8 || (WaitFn)injector::GetBranchDestination(close).as_int() != wait || (s_wellLidWait && s_wellLidWait != wait))
+			{
+				spd::log()->info("{} -> lid script at {:p}: unexpected wait call sites, not applied", __FUNCTION__, (void*)fn);
+				continue;
+			}
+			s_wellLidWait = wait;
+			injector::MakeCALL(open, script.hook, true);
+			injector::MakeCALL(close, script.hook, true);
+			spd::log()->info("{} -> lid script {:p}: waits scaled by frame time", __FUNCTION__, (void*)fn);
+		}
+	}
+}
+
 // Player gap jump fix (player action 0x13, routine at bio4.exe+0x3654F0).
 // Between ticks 5 and 15 (30 FPS ticks; its own timer at +0x408 counts with deltaTime) the game moves Leon by a tenth of the height
 // difference between the two ledges (+0x7B4) on EVERY tick, so above 30 FPS he rose or fell 2x/4x too far and was snapped onto the
@@ -3905,6 +3994,7 @@ void re4t::init::FrameRateFixes()
 	ThrownSpinFix();
 	PuzzleDoorFix();
 	WellLidFix();
+	HideLidFix();
 	PlayerGapJumpFix();
 	ClothPhysicsFix();
 

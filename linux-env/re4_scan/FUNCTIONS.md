@@ -337,3 +337,8 @@ While +0x4B0 & 0x11000 the collision step call is skipped, so a hook on it does 
 
 ## Animation transition blend (2026-12-29)
 - 0x65F070 (thunk 0x409895, callers 0x662D61 / 0x663208): decrements MOTION_INFO+0xC5 (0x65F0BC) once per call, blends each part's hokan_mat toward the new pose by (C4-C5)/C4 (stored at 0x65F0F0), writes the result back to hokan_mat. Tick-bound; MotionBlendFix steps it at 30 FPS with fractional shares.
+
+### Hiding place lids (Ashley's garbage bins), 2026-12-29
+- 0x6B8370 SceAtDataSet_hide(areaId, task) (certain, from its error string); area type 0x12, task at +0x8C, update 0x6B3DE0 (timer is dt-aware).
+- Lid scripts, likely: 0x8AD2E0 and 0x8B6930 step the angle per tick (fixed by HideLidFix); 0x8203D0 already uses deltaTime.
+- Confirmed in game by the user (2026-12-29, bin lid at 120 FPS); which room uses which script is unknown.

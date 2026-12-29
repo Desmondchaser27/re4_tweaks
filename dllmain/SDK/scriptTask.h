@@ -56,3 +56,11 @@ typedef class cModel*(__cdecl* SceneObjLookupFn)(int sceneObjId);
 // Its ang_A0.z goes 0.0175, 0.0524, 0.1047, 0.1745, 0.2618, 0.3665, 0.4887, 0.6283 (rad) over the fall, then bounces through 0.620, 0.594, 0.620, 0.690.
 // The separate 45-frame cEtcAnimProp (class whose vtable is at bio4.exe+0x7251F4, etcObj.h) is a decoy: it is time-correct and not what the player sees move.
 // Tasks created by the scene scripts of rooms 0x103/0x105 (entry functions): bio4.exe+0x4CAE50, bio4.exe+0x4CA6F0, bio4.exe+0x4CCA80, bio4.exe+0x4CD100, bio4.exe+0x4CF310, bio4.exe+0x4CD6D0, bio4.exe+0x2BECE0 (generic).
+
+// ---- Hiding place lid scripts (garbage bins Ashley hides in; see HideLidFix in FrameRateFixes.cpp) ----
+// Scene trigger area type 0x12 (HIDE; type byte at +0x35): its task entry is stored at +0x8C by the function at bio4.exe+0x2B8370
+// (SceAtDataSet_hide(areaId, entry), thunk bio4.exe+0x5493); the area's update function bio4.exe+0x2B3DE0 starts it with arg 0 (open) or 1 (close).
+// Lid scripts (names estimated); each keeps the lid cModel in esi and moves childParts_F4->ang_A0:
+//   bio4.exe+0x4AD2E0: object id 0x55, ang.z, constant steps (tick-bound)
+//   bio4.exe+0x4B6930: object id in eax (mode on the stack), ang.x, constant steps (tick-bound); callers e.g. bio4.exe+0x4B6AF0 / 0x4B6BF0 / 0x4B6C10
+//   bio4.exe+0x4203D0: object id in edi/stack, ang.z, steps already scaled by deltaTime; callers bio4.exe+0x420600 / 0x420620
