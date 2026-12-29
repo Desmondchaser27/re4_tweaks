@@ -78,7 +78,7 @@ public:
 	// Del Lago boat: +0x41C sway amplitude vector (x0.96 per tick), +0x428 / +0x430 sway phases
 	// (+pi/10, +pi/9 per tick), updated at bio4.exe+0x4EA33D..0x4EA373
 	cEm* m_pBoat_55C;
-	cObj* m_pSpear_560;
+	cObj* m_pSpear_560; // the thrown harpoon, see objSpear.h
 	// Also the sideways harpoon aim in the Del Lago fight
 	float m_BoatPlDir_564;
 	uint32_t m_GachaCtr_568;

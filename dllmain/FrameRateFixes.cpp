@@ -11,6 +11,7 @@
 #include "SDK/emRack.h"
 #include "SDK/esp.h"
 #include "SDK/etcObj.h"
+#include "SDK/objSpear.h"
 #include "SDK/scriptTask.h"
 #include "SDK/subChar.h"
 
@@ -1820,6 +1821,31 @@ struct BoatSwayDecay
 	}
 };
 
+// Thrown harpoon flight: gravity and velocity are applied once per tick
+static float HarpoonFlightDelta()
+{
+	return re4t::cfg->bFixMovingGeometrySpeed ? float(GlobalPtr()->deltaTime_70) : 1.0f;
+}
+
+struct HarpoonGravity
+{
+	static inline double* src;
+	void operator()(injector::reg_pack& regs)
+	{
+		double gravity = *src * HarpoonFlightDelta();
+		_asm {fsub gravity}
+	}
+};
+
+// Replaces the game's vector add (pos, velocity, out) at that call site only
+static void __cdecl HarpoonMove(const Vec* pos, const Vec* velocity, Vec* out)
+{
+	const float dt = HarpoonFlightDelta();
+	out->x = pos->x + velocity->x * dt;
+	out->y = pos->y + velocity->y * dt;
+	out->z = pos->z + velocity->z * dt;
+}
+
 template <typename T> static void HookFpuLoad(uint8_t* addr)
 {
 	T::src = *(decltype(T::src)*)(addr + 2);
@@ -2042,6 +2068,18 @@ static void HarpoonFix()
 	}
 	else
 		spd::log()->error("{} -> boat sway pattern found {} times, not patching", __FUNCTION__, sway.size());
+
+	auto flight = hook::pattern("D9 86 74 03 00 00 53 DC 25 ? ? ? ? 57 8D BE 94 00 00 00 57 8D 86 70 03 00 00 D9 9E 74 03 00 00 50 57 E8");
+	if (flight.size() == 1)
+	{
+		uint8_t* a = flight.get_first<uint8_t>(0);
+		HarpoonGravity::src = *(double**)(a + 9);
+		injector::MakeInline<HarpoonGravity>(a + 7, a + 13);
+		InjectHook(a + 35, HarpoonMove);
+		spd::log()->info("{} -> thrown harpoon speed fix applied", __FUNCTION__);
+	}
+	else
+		spd::log()->error("{} -> thrown harpoon pattern found {} times, not patching", __FUNCTION__, flight.size());
 
 	auto cross = hook::pattern("6A 00 51 6A 35 6A 00 6A 06 6A 0F 6A 00 50 6A FF 6A 00 E8");
 	if (cross.size() == 1)
