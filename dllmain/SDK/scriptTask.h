@@ -64,3 +64,7 @@ typedef class cModel*(__cdecl* SceneObjLookupFn)(int sceneObjId);
 //   bio4.exe+0x4AD2E0: object id 0x55, ang.z, constant steps (tick-bound)
 //   bio4.exe+0x4B6930: object id in eax (mode on the stack), ang.x, constant steps (tick-bound); callers e.g. bio4.exe+0x4B6AF0 / 0x4B6BF0 / 0x4B6C10
 //   bio4.exe+0x4203D0: object id in edi/stack, ang.z, steps already scaled by deltaTime; callers bio4.exe+0x420600 / 0x420620
+
+// Ashley's side of hiding (estimate): cSubChar routine bio4.exe+0x359470, switch on +0xFE (jump table bio4.exe+0x359D58), sets STA_ASHLEY_HIDE
+// (flags_STATUS_0_501C 0x800) at bio4.exe+0x359A76. State 0xB lines her up to climb in (timer +0x570, per-tick sideways distance +0x564),
+// states 0xE/0xF climb out (timer +0x56C, moves 200 / (+0x294 - 3) forward per tick). Both steps are tick-bound, see AshleyHideMoveFix.

@@ -342,3 +342,6 @@ While +0x4B0 & 0x11000 the collision step call is skipped, so a hook on it does 
 - 0x6B8370 SceAtDataSet_hide(areaId, task) (certain, from its error string); area type 0x12, task at +0x8C, update 0x6B3DE0 (timer is dt-aware).
 - Lid scripts, likely: 0x8AD2E0 and 0x8B6930 step the angle per tick (fixed by HideLidFix); 0x8203D0 already uses deltaTime.
 - Confirmed in game by the user (2026-12-29, bin lid at 120 FPS); which room uses which script is unknown.
+
+### Ashley climbing into / out of a hiding place, 2026-12-29
+- 0x759470 (likely cSubChar hide routine, switch +0xFE): state 0xB per-tick sideways step +0x564 (timer +0x570), state 0xF per-tick forward step 200/(frames-3) (timer +0x56C, set via 0x4269E0 = n + 1 - dt). Fixed by AshleyHideMoveFix; confirmed in game by the user (bin, 120 FPS); other hiding spots not tried.

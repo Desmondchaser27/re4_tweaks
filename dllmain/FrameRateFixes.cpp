@@ -1223,6 +1223,60 @@ static void HideLidFix()
 	}
 }
 
+// Ashley climbing into and out of a hiding place (cSubChar routine at bio4.exe+0x359470, switch on +0xFE). Two of its states move her a
+// fixed distance on EVERY tick while a timer that counts with deltaTime runs, so above 30 FPS she went 2x/4x too far:
+//   - climbing out (state 0xF) moves 200 / n forward per tick for n 30 FPS ticks, which left her far in front of the bin;
+//   - lining up to climb in (state 0xB) moves a tenth of the sideways distance per tick for 10 ticks.
+// The game's timer starts at n + 1 - dt, so the step is scaled by dt * n / (n + 1 - dt) to cover exactly the 30 FPS distance.
+static double s_ashleyExitDist = 200.0;
+static double s_ashleyEnterScale = 0.1;
+
+static double HideStepScale(int n)
+{
+	const double dt = GlobalPtr()->deltaTime_70;
+	if (!re4t::cfg->bFixEnemyBehaviorAtHigherFPS || !(dt > 0.0 && dt < 1.0) || n <= 1)
+		return 1.0;
+	return dt * n / (n + 1 - dt);
+}
+
+typedef void(__fastcall* AshleyExitTimerFn)(float* timer, void* unused, int ticks);
+static AshleyExitTimerFn s_ashleyExitTimer = nullptr;
+static void __fastcall AshleyExitTimer_Hook(float* timer, void* unused, int ticks)
+{
+	s_ashleyExitDist = 200.0 * HideStepScale(ticks);
+	s_ashleyExitTimer(timer, unused, ticks);
+}
+
+typedef float(__fastcall* AshleyEnterDistFn)(void* sub, void* unused, int arg);
+static AshleyEnterDistFn s_ashleyEnterDist = nullptr;
+static float __fastcall AshleyEnterDist_Hook(void* sub, void* unused, int arg)
+{
+	s_ashleyEnterScale = 0.1 * HideStepScale(10);
+	return s_ashleyEnterDist(sub, unused, arg);
+}
+
+static void AshleyHideMoveFix()
+{
+	auto timer = hook::pattern("0F B7 96 94 02 00 00 83 C4 20 83 EA 03 52 8D 8E 6C 05 00 00 E8");
+	auto exitDist = hook::pattern("8D 46 0C DC 3D ? ? ? ? 50 D9 5D F8");
+	auto enter = hook::pattern("6A 08 8B CE E8 ? ? ? ? DC 0D ? ? ? ? D9 9E 64 05 00 00");
+	if (timer.size() != 1 || exitDist.size() != 1 || enter.size() != 1)
+	{
+		spd::log()->info("{} -> pattern matches: {} {} {} (expected 1 each), not applied", __FUNCTION__, timer.size(), exitDist.size(), enter.size());
+		return;
+	}
+	uint8_t* timerCall = timer.get(0).get<uint8_t>(20);
+	s_ashleyExitTimer = (AshleyExitTimerFn)injector::GetBranchDestination(timerCall).as_int();
+	injector::MakeCALL(timerCall, AshleyExitTimer_Hook, true);
+	injector::WriteMemory<uint32_t>(exitDist.get(0).get<uint8_t>(5), (uint32_t)&s_ashleyExitDist, true);
+
+	uint8_t* distCall = enter.get(0).get<uint8_t>(4);
+	s_ashleyEnterDist = (AshleyEnterDistFn)injector::GetBranchDestination(distCall).as_int();
+	injector::MakeCALL(distCall, AshleyEnterDist_Hook, true);
+	injector::WriteMemory<uint32_t>(enter.get(0).get<uint8_t>(11), (uint32_t)&s_ashleyEnterScale, true);
+	spd::log()->info("{} -> Ashley hiding place movement scaled by frame time", __FUNCTION__);
+}
+
 // Player gap jump fix (player action 0x13, routine at bio4.exe+0x3654F0).
 // Between ticks 5 and 15 (30 FPS ticks; its own timer at +0x408 counts with deltaTime) the game moves Leon by a tenth of the height
 // difference between the two ledges (+0x7B4) on EVERY tick, so above 30 FPS he rose or fell 2x/4x too far and was snapped onto the
@@ -3995,6 +4049,7 @@ void re4t::init::FrameRateFixes()
 	PuzzleDoorFix();
 	WellLidFix();
 	HideLidFix();
+	AshleyHideMoveFix();
 	PlayerGapJumpFix();
 	ClothPhysicsFix();
 
