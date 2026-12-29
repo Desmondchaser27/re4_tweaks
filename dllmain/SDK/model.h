@@ -266,6 +266,8 @@ struct MOTION_INFO
   float Seq_frame_B8;
   uint16_t Seq_frame_num_BC;
   float Seq_speed_C0;
+  // Animation transition: the blend function bio4.exe+0x25F070 (jump at +0x9895) counts Hokan_cnt_C5 down from Hokan_frame_C4, once per call, and blends
+  // each part's hokan_mat_C4 toward the new pose by (frame - cnt) / frame. It is only called while the count is above 0. See MotionBlendFix.
   uint8_t Hokan_frame_C4;
   uint8_t Hokan_cnt_C5;
   uint8_t unk_C6[2];

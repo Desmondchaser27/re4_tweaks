@@ -1,6 +1,8 @@
 #include <limits>
 #include <cmath>
 #include <iostream>
+#include <map>
+#include <vector>
 #include "dllmain.h"
 #include "Game.h"
 #include "Settings.h"
@@ -1213,250 +1215,339 @@ static void WellLidFix()
 	}
 }
 
-// Character cloth and hair (Leon's jacket and hair, and every other model that uses these motion routines).
-// The cloth motion routines (0x674BA0, 0x676710, 0x677FE0) move each cloth part by newPos = pos + (pos - oldPos) * k + force * dt^2 style
-// steps once per tick. Three terms were written for one step per 30 FPS tick and did not scale with the frame time, so at 60 and 120 FPS
-// the jacket and hair flew out and stayed stretched:
-//  - gravity lowers the velocity by g * dt * (2 - dt), 1.75 times too strong over a 30 FPS step at 120 FPS,
-//  - the wind vector is added to the position every tick without dt (it has to move the position by wind * dt^2),
-//  - the damping factor k (0.5 to 0.75) is applied once per tick, so it damped 4 times as much per second at 120 FPS (it is now k^dt).
-// All three are the same as the original at 30 FPS.
-static float __cdecl ClothGravityFactor(float dt)
+// Character cloth and hair (Leon's jacket, hair and side packs, the merchant's coat, and every other model that uses the cloth motion routines).
+// The routines move each cloth part by one step per tick, written for 30 ticks a second: gravity, wind, damping, the pulls between neighbouring parts,
+// rope snaps and cone limits all act once per step, and scaling the single terms by the frame time did not give the 30 FPS look. So above 30 FPS the cloth
+// is simulated in 30 FPS steps with the original math (deltaTime 1):
+//  - a step is only kept once per 30 FPS frame (with the wind phase and the root position the next step's movement is measured from),
+//  - the routine also runs on the ticks in between, only to pose the model; that step's result is thrown away,
+//  - each part's drawn hang direction goes from the previous kept step to the last one, so it moves every tick, one 30 FPS frame behind.
+//    (Drawing a guessed next step instead made Leon's side packs jitter: their rope snaps react very differently to a partly moved model.)
+struct ClothPart
 {
-	// replaces "2.0 - dt"; the factor that multiplies g * dt
-	if (!re4t::cfg->bFixClothPhysics || !(dt > 0.0f) || dt >= 1.0f)
-		return 2.0f - dt;
-	return 1.0f;
+	const cParts* part;
+	const cParts* parent; // part it hangs off, or null
+	float prevDir[3]; // direction from the anchor in the previous kept step
+	float keptDir[3]; // same for the last kept step
+	float shownPos[3]; // position as drawn by the last call
+	uint32_t shownCall = 0; // call that drew it
+	bool known = false;
+};
+
+struct ClothState
+{
+	uint32_t guid = 0;
+	uint32_t frame = 0; // game frame of the last call
+	uint32_t call = 0;
+	float elapsed = 0.0f; // time since the last kept step, in 30 FPS frames
+	Vec rootPos = {}; // root part position at the last kept step
+	float carried[3] = {}; // movement given by the model (+0x3EC) since the last kept step
+	std::vector<ClothPart> parts;
+};
+
+static std::map<std::pair<const cModel*, const CLOTH_INFO*>, ClothState> clothStates;
+static ClothState* clothCur = nullptr; // cloth being posed by the running motion routine
+static float clothBlend = 1.0f;
+static bool clothKeep = true;
+
+static cParts* ClothGetPart(cModel* model, CLOTH_INFO* info, uint8_t id)
+{
+	if (info->pPtbl_54)
+		return info->pPtbl_54[id];
+	// cModel::getPartsPtr
+	typedef cParts*(__fastcall* GetParts_t)(cModel*, void*, int);
+	return ((GetParts_t)0x402BEE)(model, nullptr, id);
 }
 
-static __declspec(naked) void ClothGravityStub()
-{
-	// st0 = dt on entry, st0 = factor on exit (what "fsubrl [2.0]" left there)
-	__asm
-	{
-		sub esp, 4
-		fstp dword ptr[esp]
-		call ClothGravityFactor
-		add esp, 4
-		ret
-	}
-}
-
-static float __cdecl ClothDampScale(float k, void* info)
-{
-	// replaces "k / dt" (k = damping factor of the part); velocity * dt is then added to the position
-	const float dt = GlobalPtr()->deltaTime_70;
-	// Leon's side packs (cloth info 0xC63198, parts 29 and 30, damping 0.70): at 30 FPS they are stretched far past their rope length every tick and snapped back,
-	// which kills their swing. The smooth steps at 60/120 FPS do not stretch them, so with k^dt they kept swinging for several ticks after Leon stopped.
-	// They keep the original damping (k once per tick, four times as strong per second at 120 FPS), which settles them like 30 FPS.
-	if (info == (void*)0xC63198)
-		return k / dt;
-	if (!re4t::cfg->bFixClothPhysics || !(dt > 0.0f) || dt >= 1.0f || !(k > 0.0f))
-		return k / dt;
-	return powf(k, dt) / dt;
-}
-
-static __declspec(naked) void ClothDampStub()
-{
-	// st0 = k on entry, st0 = k^dt / dt on exit; the cloth info is the second argument of the motion routine that called us ([ebp + 0xC])
-	__asm
-	{
-		sub esp, 8
-		fstp dword ptr[esp]
-		mov eax, dword ptr[ebp + 0xC]
-		mov dword ptr[esp + 4], eax
-		call ClothDampScale
-		add esp, 8
-		ret
-	}
-}
-
-typedef void(__cdecl* ClothVecAdd_t)(float*, float*, float*);
-static ClothVecAdd_t ClothVecAdd_orig = nullptr;
-
-static void __cdecl ClothWindAdd_Hook(float* dst, float* vec, float* src)
-{
-	const float dt = GlobalPtr()->deltaTime_70;
-	if (re4t::cfg->bFixClothPhysics && dt > 0.0f && dt < 1.0f)
-	{
-		const float s = dt * dt;
-		vec[0] *= s;
-		vec[1] *= s;
-		vec[2] *= s;
-	}
-	ClothVecAdd_orig(dst, vec, src);
-}
-
-// Merchant's coat (27 parts, run once per tick by bio4.exe 0x5B0E30). Scaling the single terms did not give the 30 FPS look (light damping,
-// strong pulls between neighbouring parts and cone limits all act once per tick), so his coat is simulated in 30 FPS steps with the original math.
-// Every tick runs one full step from the last kept state, so the coat follows his current pose; the result is only kept once per 30 FPS frame.
-// The drawn pose blends each part's hang direction from the last kept state to that step, so it moves every tick.
 typedef void(__cdecl* ClothVecSub_t)(float*, float*, float*);
 static ClothVecSub_t ClothVecSub_orig = nullptr;
 
-struct CoatPose
+// the pose step of the motion routines: out = pos - anchor, the direction each part's matrix is turned to
+static void __cdecl ClothPoseDir_Hook(float* pos, float* anchor, float* out)
 {
-	const float* pos; // part's position (part + 0x15C), identifies the part
-	float keptDir[3]; // direction from the anchor in the last kept state
-	float shownPos[3]; // position as drawn this tick
-};
-static CoatPose coatPose[64];
-static int coatIndex = -1; // part being posed; -1 when the merchant's coat isn't the cloth running
-static float coatBlend = 1.0f;
-static bool coatKeep = true;
-
-// the pose step of bio4.exe 0x677FE0: out = pos - anchor, the direction each part's matrix is turned to
-static void __cdecl CoatPoseDir_Hook(float* pos, float* anchor, float* out)
-{
-	if (coatIndex < 0 || coatIndex >= 64)
-	{
-		ClothVecSub_orig(pos, anchor, out);
+	ClothVecSub_orig(pos, anchor, out); // direction from the simulated anchor
+	if (!clothCur)
 		return;
+
+	const cParts* self = (const cParts*)((uint8_t*)pos - offsetof(cParts, cloth_pos_15C));
+	ClothPart* pose = nullptr;
+	for (ClothPart& p : clothCur->parts)
+	{
+		if (p.part == self)
+		{
+			pose = &p;
+			break;
+		}
 	}
-	CoatPose& pose = coatPose[coatIndex];
+	if (!pose)
+		return;
 
 	// a child hangs off its parent's position: move its anchor to where the parent is drawn (parents come first in the list)
-	int parent = -1;
-	for (int i = 0; i < coatIndex && parent < 0; i++)
+	for (const ClothPart& p : clothCur->parts)
 	{
-		if (memcmp(coatPose[i].pos, anchor, sizeof(float[3])) == 0)
-			parent = i;
-	}
-	ClothVecSub_orig(pos, anchor, out); // direction from the simulated anchor
-	if (parent >= 0)
-		memcpy(anchor, coatPose[parent].shownPos, sizeof(float[3]));
-
-	const bool known = pose.pos == pos;
-	float dir[3];
-	for (int i = 0; i < 3; i++)
-		dir[i] = known ? pose.keptDir[i] + (out[i] - pose.keptDir[i]) * coatBlend : out[i];
-	const float length = sqrtf(out[0] * out[0] + out[1] * out[1] + out[2] * out[2]);
-	const float blended = sqrtf(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
-	if (blended > 0.0f)
-	{
-		for (int i = 0; i < 3; i++)
-			dir[i] *= length / blended;
-	}
-	if (coatKeep || !known)
-		memcpy(pose.keptDir, out, sizeof(pose.keptDir));
-	pose.pos = pos;
-	for (int i = 0; i < 3; i++)
-	{
-		pose.shownPos[i] = anchor[i] + dir[i];
-		out[i] = dir[i];
-	}
-	coatIndex++;
-}
-
-typedef void(__cdecl* ClothMove_t)(cModel*, CLOTH_INFO*, int, int);
-static ClothMove_t MerchantCoatMove_orig = nullptr;
-
-static void __cdecl MerchantCoatMove_Hook(cModel* em, CLOTH_INFO* info, int a3, int a4)
-{
-	const float dt = GlobalPtr()->deltaTime_70;
-	if (!re4t::cfg->bFixClothPhysics || !(dt > 0.0f) || dt >= 1.0f)
-	{
-		MerchantCoatMove_orig(em, info, a3, a4);
-		return;
-	}
-
-	static float elapsed = 1.0f;
-	elapsed += dt;
-	const bool keep = elapsed >= 0.999f;
-	if (keep)
-		elapsed = fmodf(elapsed, 1.0f) >= 0.999f ? 0.0f : fmodf(elapsed, 1.0f);
-
-	// cloth state of each part: velocity, position, old position, limits and collision flags
-	struct PartState { uint8_t data[0x19C - 0x150]; };
-	static PartState saved[128];
-	int count = 0;
-	if (!keep)
-	{
-		for (cParts* part = em->childParts_F4; part && count < 128; part = part->nextParts_F4)
-			memcpy(saved[count++].data, (uint8_t*)part + 0x150, sizeof(PartState));
-	}
-
-	coatKeep = keep;
-	coatBlend = keep ? 1.0f : elapsed;
-	coatIndex = 0;
-
-	GlobalPtr()->deltaTime_70 = 1.0f;
-	MerchantCoatMove_orig(em, info, a3, a4);
-	coatIndex = -1;
-	GlobalPtr()->deltaTime_70 = dt;
-
-	if (!keep)
-	{
-		int i = 0;
-		for (cParts* part = em->childParts_F4; part && i < count; part = part->nextParts_F4)
-			memcpy((uint8_t*)part + 0x150, saved[i++].data, sizeof(PartState));
-	}
-}
-
-static void ClothPhysicsFix()
-{
-	int gravity = 0, wind = 0, damping = 0;
-
-	// gravity: "fsubrl [0xB0E068] (2.0)" in the three motion routines, with the frame time on the FPU stack
-	static const uint32_t gravitySites[3] = { 0x674E9F, 0x6769AB, 0x67828C };
-	for (uint32_t a : gravitySites)
-	{
-		const uint8_t* b = (const uint8_t*)a;
-		if (b[0] != 0xDC || b[1] != 0x2D || *(const uint32_t*)(b + 2) != 0xB0E068)
-			continue;
-		injector::MakeCALL(a, ClothGravityStub, true);
-		injector::MakeNOP(a + 5, 1);
-		gravity++;
-	}
-
-	// wind: the vector add (0x407F81) that applies the wind vector to a cloth part position
-	static const uint32_t windSites[4] = { 0x674FFC, 0x6750DB, 0x67837F, 0x676AA4 };
-	for (uint32_t a : windSites)
-	{
-		const uint8_t* b = (const uint8_t*)a;
-		if (b[0] != 0xE8)
-			continue;
-		const uint32_t target = a + 5 + *(const int32_t*)(b + 1);
-		if (!ClothVecAdd_orig)
-			ClothVecAdd_orig = (ClothVecAdd_t)target;
-		else if ((uint32_t)ClothVecAdd_orig != target)
-			continue;
-		injector::MakeCALL(a, ClothWindAdd_Hook, true);
-		wind++;
-	}
-
-	// damping: "movl [GlobalPtr],%eax ; fdivs 0x70(%eax)" after "flds k" (flds -x(%ebp))
-	const uint8_t* base = (const uint8_t*)0x640000;
-	for (size_t i = 0; i + 11 < 0x50000; i++)
-	{
-		const uint8_t* b = base + i;
-		if (b[0] == 0xD9 && b[1] == 0x45 && b[3] == 0xA1 && *(const uint32_t*)(b + 4) == 0xC05F3C && b[8] == 0xD8 && b[9] == 0x70 && b[10] == 0x70)
+		if (p.part == pose->parent && p.shownCall == clothCur->call)
 		{
-			const uint32_t a = (uint32_t)(b + 3);
-			injector::MakeCALL(a, ClothDampStub, true);
-			injector::MakeNOP(a + 5, 3);
-			damping++;
+			memcpy(anchor, p.shownPos, sizeof(p.shownPos));
+			break;
 		}
 	}
 
-	// merchant's coat: the call to the motion routine in his cloth update
-	int merchant = 0;
-	const uint32_t coatCall = 0x5B0E40;
-	if (*(const uint8_t*)coatCall == 0xE8)
+	if (clothKeep || !pose->known)
 	{
-		MerchantCoatMove_orig = (ClothMove_t)(coatCall + 5 + *(const int32_t*)(coatCall + 1));
-		injector::MakeCALL(coatCall, MerchantCoatMove_Hook, true);
-		merchant = 1;
-	}
-	const uint32_t poseCall = 0x679385;
-	if (merchant && *(const uint8_t*)poseCall == 0xE8)
-	{
-		ClothVecSub_orig = (ClothVecSub_t)(poseCall + 5 + *(const int32_t*)(poseCall + 1));
-		injector::MakeCALL(poseCall, CoatPoseDir_Hook, true);
-		merchant = 2;
+		memcpy(pose->prevDir, pose->known ? pose->keptDir : out, sizeof(pose->prevDir));
+		memcpy(pose->keptDir, out, sizeof(pose->keptDir));
+		pose->known = true;
 	}
 
-	spd::log()->info("{} -> {} gravity, {} wind, {} damping and {} merchant coat site(s) patched", __FUNCTION__, gravity, wind, damping, merchant);
+	// blend the direction, and the length separately so it doesn't shrink while turning
+	float dir[3];
+	float prevLength = 0.0f, keptLength = 0.0f, dirLength = 0.0f;
+	for (int i = 0; i < 3; i++)
+	{
+		dir[i] = pose->prevDir[i] + (pose->keptDir[i] - pose->prevDir[i]) * clothBlend;
+		prevLength += pose->prevDir[i] * pose->prevDir[i];
+		keptLength += pose->keptDir[i] * pose->keptDir[i];
+		dirLength += dir[i] * dir[i];
+	}
+	prevLength = sqrtf(prevLength);
+	const float length = prevLength + (sqrtf(keptLength) - prevLength) * clothBlend;
+	const float scale = dirLength > 0.0f ? length / sqrtf(dirLength) : 1.0f;
+	for (int i = 0; i < 3; i++)
+	{
+		out[i] = dir[i] * scale;
+		pose->shownPos[i] = anchor[i] + out[i];
+	}
+	pose->shownCall = clothCur->call;
+}
+
+typedef void(__cdecl* ClothMove_t)(cModel*, CLOTH_INFO*, int, int);
+static ClothMove_t ClothMove_orig[3] = {};
+
+// carryArg: which argument makes the routine use the model's own movement (+0x3EC) instead of the root part's; -1 = no argument needed
+static void ClothMove(ClothMove_t orig, int carryArg, cModel* model, CLOTH_INFO* info, int a3, int a4)
+{
+	const float dt = GlobalPtr()->deltaTime_70;
+	const auto key = std::make_pair((const cModel*)model, (const CLOTH_INFO*)info);
+	if (!re4t::cfg->bFixClothPhysics || !(dt > 0.0f) || dt >= 1.0f || !info->Num_0)
+	{
+		clothStates.erase(key);
+		orig(model, info, a3, a4);
+		return;
+	}
+
+	const uint32_t frame = GlobalPtr()->frameCounter_530C;
+
+	// drop the state of cloth that is no longer running
+	if (clothStates.size() > 64)
+	{
+		for (auto it = clothStates.begin(); it != clothStates.end();)
+			it = frame - it->second.frame > 1 ? clothStates.erase(it) : std::next(it);
+	}
+
+	ClothState& state = clothStates[key];
+
+	// 0x200000: the game asks the routine to reset the cloth to its rest pose (the caller clears the flag, so this step has to be kept)
+	const bool reset = (*(const uint32_t*)((const uint8_t*)model + 4) & 0x200000) != 0;
+	bool fresh = reset || state.parts.size() != info->Num_0 || state.guid != model->guid_F8 || frame - state.frame > 1;
+	for (uint32_t i = 0; !fresh && i < info->Num_0; i++)
+		fresh = state.parts[i].part != ClothGetPart(model, info, info->pCloth_4[i]);
+	if (fresh)
+	{
+		state = ClothState();
+		state.guid = model->guid_F8;
+		state.parts.resize(info->Num_0);
+		for (uint32_t i = 0; i < info->Num_0; i++)
+		{
+			state.parts[i].part = ClothGetPart(model, info, info->pCloth_4[i]);
+			const uint8_t parent = info->pParent_18 ? info->pParent_18[i] : 0xFF;
+			state.parts[i].parent = parent != 0xFF ? ClothGetPart(model, info, parent) : nullptr;
+		}
+		if (re4t::cfg->bVerboseLog)
+			spd::log()->info("ClothMove: new cloth, model {:p}, info {:p}, {} parts{}", (void*)model, (void*)info, info->Num_0, reset ? " (reset)" : "");
+	}
+	state.frame = frame;
+	state.call++;
+
+	state.elapsed += dt;
+	const bool keep = fresh || state.elapsed >= 0.999f;
+	if (keep)
+	{
+		state.elapsed = fresh ? 0.0f : fmodf(state.elapsed, 1.0f);
+		if (state.elapsed >= 0.999f || state.elapsed < 0.001f)
+			state.elapsed = 0.0f;
+	}
+
+	// root movement: the routine takes it from the root part (position - old position), so give it the whole movement since the last kept step
+	cParts* root = model->childParts_F4;
+	const Vec rootOld = root->world_old_7C;
+	if (!fresh)
+		root->world_old_7C = state.rootPos;
+
+	float* carry = (float*)((uint8_t*)model + 0x3EC);
+	float carryOld[3];
+	const bool carried = (carryArg < 0 || (uint8_t)(carryArg == 3 ? a3 : a4)) && (*((const uint8_t*)model + 0x3E8) & 1);
+	if (carried)
+	{
+		memcpy(carryOld, carry, sizeof(carryOld));
+		for (int i = 0; i < 3; i++)
+		{
+			state.carried[i] += carry[i];
+			carry[i] = state.carried[i];
+		}
+	}
+
+	// cloth state of each part: velocity, position, old position, limits and collision flags
+	struct PartState { uint8_t data[0x19C - 0x150]; };
+	static std::vector<PartState> saved;
+	const float windPhase = info->WindSin_48;
+	if (!keep)
+	{
+		saved.resize(info->Num_0);
+		for (uint32_t i = 0; i < info->Num_0; i++)
+			memcpy(saved[i].data, (const uint8_t*)state.parts[i].part + 0x150, sizeof(PartState));
+	}
+
+	clothCur = &state;
+	clothKeep = keep;
+	clothBlend = state.elapsed;
+
+	GlobalPtr()->deltaTime_70 = 1.0f;
+	orig(model, info, a3, a4);
+	GlobalPtr()->deltaTime_70 = dt;
+	clothCur = nullptr;
+
+	root->world_old_7C = rootOld;
+	if (carried)
+		memcpy(carry, carryOld, sizeof(carryOld));
+
+	if (keep)
+	{
+		state.rootPos = root->world_70;
+		memset(state.carried, 0, sizeof(state.carried));
+	}
+	else
+	{
+		for (uint32_t i = 0; i < info->Num_0; i++)
+			memcpy((uint8_t*)state.parts[i].part + 0x150, saved[i].data, sizeof(PartState));
+		info->WindSin_48 = windPhase;
+	}
+}
+
+static void __cdecl ClothMove0_Hook(cModel* model, CLOTH_INFO* info, int a3, int a4) { ClothMove(ClothMove_orig[0], 3, model, info, a3, a4); }
+static void __cdecl ClothMove1_Hook(cModel* model, CLOTH_INFO* info, int a3, int a4) { ClothMove(ClothMove_orig[1], -1, model, info, a3, a4); }
+static void __cdecl ClothMove2_Hook(cModel* model, CLOTH_INFO* info, int a3, int a4) { ClothMove(ClothMove_orig[2], 4, model, info, a3, a4); }
+
+static void ClothPhysicsFix()
+{
+	// the pose step of each motion routine: call of the vector subtract
+	static const uint32_t poseSites[3] = { 0x676016, 0x677983, 0x679385 };
+	// every caller goes through these jumps to the motion routines (0x674BA0, 0x676710, 0x677FE0); the similar 0x679A20 has no callers
+	static const uint32_t thunks[3] = { 0x40AAF1, 0x40B285, 0x40D22E };
+	static const uint32_t routines[3] = { 0x674BA0, 0x676710, 0x677FE0 };
+	static const ClothMove_t hooks[3] = { ClothMove0_Hook, ClothMove1_Hook, ClothMove2_Hook };
+
+	int pose = 0, motion = 0;
+	for (int i = 0; i < 3; i++)
+	{
+		const uint32_t a = thunks[i];
+		if (*(const uint8_t*)a != 0xE9 || a + 5 + *(const int32_t*)(a + 1) != routines[i] || *(const uint8_t*)poseSites[i] != 0xE8)
+			continue;
+		ClothVecSub_orig = (ClothVecSub_t)(poseSites[i] + 5 + *(const int32_t*)(poseSites[i] + 1));
+		injector::MakeCALL(poseSites[i], ClothPoseDir_Hook, true);
+		pose++;
+		ClothMove_orig[i] = (ClothMove_t)routines[i];
+		injector::MakeJMP(a, hooks[i], true);
+		motion++;
+	}
+
+	spd::log()->info("{} -> {} motion routine(s) and {} pose site(s) patched", __FUNCTION__, motion, pose);
+}
+
+// Animation transitions (bio4.exe 0x65F070): when a model changes animation, each part is blended from the old pose toward the new one for
+// Hokan_frame_C4 ticks, counting Hokan_cnt_C5 down once per tick, so transitions ran 2x/4x too fast at 60/120 FPS (Leon's hips settling after a run
+// stop jerked his side packs). Above 30 FPS the count now drops once per 30 FPS frame, and each tick in between blends by a part of that step.
+static float motionBlend = 1.0f; // share of the new pose taken this tick
+
+static void __stdcall MotionBlendStep(MOTION_INFO* info)
+{
+	const float dt = GlobalPtr()->deltaTime_70;
+	const int total = info->Hokan_frame_C4;
+	if (!(dt > 0.0f) || dt >= 1.0f || !total)
+	{
+		info->Hokan_cnt_C5--;
+		motionBlend = float(total - info->Hokan_cnt_C5) / float(total);
+		return;
+	}
+
+	// time spent in the current step
+	struct Step { uint32_t frame; uint8_t count; float elapsed; };
+	static std::map<const MOTION_INFO*, Step> steps;
+	const uint32_t frame = GlobalPtr()->frameCounter_530C;
+	if (steps.size() > 256)
+	{
+		for (auto it = steps.begin(); it != steps.end();)
+			it = frame - it->second.frame > 1 ? steps.erase(it) : std::next(it);
+	}
+	Step& step = steps[info];
+	if (frame - step.frame > 1 || step.count != info->Hokan_cnt_C5)
+		step.elapsed = 0.0f;
+	step.frame = frame;
+
+	// the count stays above 0 until the step's last tick, as the blend only runs while it is
+	const int number = total - info->Hokan_cnt_C5 + 1;
+	if (number >= total) // last step ends on the new pose
+		motionBlend = dt >= 1.0f - step.elapsed ? 1.0f : dt / (1.0f - step.elapsed);
+	else
+		motionBlend = 1.0f - powf(1.0f - float(number) / float(total), dt);
+
+	step.elapsed += dt;
+	if (step.elapsed >= 0.999f)
+	{
+		info->Hokan_cnt_C5--;
+		step.elapsed = step.elapsed >= 1.001f ? step.elapsed - 1.0f : 0.0f;
+	}
+	step.count = info->Hokan_cnt_C5;
+}
+
+static void __declspec(naked) MotionBlendCountStub()
+{
+	// replaces "dec byte ptr[edx + 0xC5]" (edx = MOTION_INFO)
+	__asm
+	{
+		pushad
+		push edx
+		call MotionBlendStep
+		popad
+		ret
+	}
+}
+
+static void __declspec(naked) MotionBlendShareStub()
+{
+	// replaces "fstp dword ptr[ebp - 0xE4]", the share worked out from the whole counts
+	__asm
+	{
+		fstp st(0)
+		fld motionBlend
+		fstp dword ptr[ebp - 0xE4]
+		ret
+	}
+}
+
+static void MotionBlendFix()
+{
+	const uint8_t* count = (const uint8_t*)0x65F0BC;
+	const uint8_t* share = (const uint8_t*)0x65F0F0;
+	if (count[0] != 0xFE || count[1] != 0x8A || share[0] != 0xD9 || share[1] != 0x9D)
+	{
+		spd::log()->info("{} -> animation blend code not found", __FUNCTION__);
+		return;
+	}
+	injector::MakeCALL(0x65F0BC, MotionBlendCountStub, true);
+	injector::MakeNOP(0x65F0C1, 1);
+	injector::MakeCALL(0x65F0F0, MotionBlendShareStub, true);
+	injector::MakeNOP(0x65F0F5, 1);
+	spd::log()->info("{} -> animation transitions scaled by frame time", __FUNCTION__);
 }
 
 // Del Lago harpoon aim: while the spear is out the stick values arrive multiplied by deltaTime.
@@ -3790,6 +3881,8 @@ void re4t::init::FrameRateFixes()
 	WellLidFix();
 	PlayerGapJumpFix();
 	ClothPhysicsFix();
+
+	MotionBlendFix();
 
 	if (re4t::cfg->bVerboseLog)
 	{
