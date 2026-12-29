@@ -355,3 +355,11 @@ See dllmain/SDK/emRack.h. 0x5D4120 (hit shake) is timed by dt but re-rolls its j
 - State table 0xC17554 (by +0xFD): 0 idle 0x723DA0, 1 sink 0x723E20, 2 delete 0x723FB0, 3 stuck 0x7250F0, 4 loose physics 0x723FF0, 5 flight 0x725980 (certain).
 - Flight: vel.y -= 15 and pos += vel every tick; its timers +0x330/+0x334 already use deltaTime. Fixed in HarpoonFix() (bFixMovingGeometrySpeed).
 - State 4 (0x723FF0) has per-tick gravity (10) too; not examined or changed.
+
+## Falling (kicked) door and room R201 scripts (2026-12-29)
+| address | estimated name | what it does | conf. |
+|---|---|---|---|
+| 0x5CB190 | cEmDoor knock-down routine | state +0xFE: fall (0x5CB3A3, +0x414 speed gains 1 deg/tick, added to ang x), land, shake. Fixed by DoorFallFix | certain (code; user confirmed in game) |
+| 0x898660 | R201 room setup | from room table 0xC0F8E0 (stage 2, +4 of entry 1); tables are filled at run time by code around 0x8AAA70 | likely |
+| 0x896920 | R201 gate (object 0x53) rise/fall | already dt-scaled | likely |
+| 0x6BF540 / 0x6BEE90 | generic falling object animation / its registration | dt-scaled | likely |

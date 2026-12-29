@@ -2111,6 +2111,44 @@ static void HarpoonFix()
 		spd::log()->error("{} -> crosshair pattern found {} times, not patching", __FUNCTION__, cross.size());
 }
 
+// A door kicked off its hinges (the barred door before the Garrador, room R201) gains 1 degree of fall speed and turns by
+// that speed every tick, so it was flat almost at once above 30 FPS. This replaces the fall step of the routine.
+struct DoorFallStep
+{
+	void operator()(injector::reg_pack& regs)
+	{
+		cEmDoor* door = (cEmDoor*)regs.esi;
+		const float dt = re4t::cfg->bFixMovingGeometrySpeed ? float(GlobalPtr()->deltaTime_70) : 1.0f;
+		const float dir = door->fallDir_845 ? -1.0f : 1.0f;
+		const float accel = dir * 0.0174532925f;
+
+		door->fallSpeed_414 += accel * dt;
+		// The second term keeps the angle on the 30 FPS curve (it is 0 at 30 FPS)
+		door->ang_A0.x += (door->fallSpeed_414 + accel * (1.0f - dt) * 0.5f) * dt;
+
+		if (door->ang_A0.x * dir > 1.57079637f)
+		{
+			door->ang_A0.x = dir * 1.57079637f;
+			door->r_no_2_FE++;
+		}
+	}
+};
+
+static void DoorFallFix()
+{
+	// cmp byte [esi+845h],0 / fld [esi+414h] / je / fsub [1 degree]
+	auto pattern = hook::pattern("80 BE 45 08 00 00 00 D9 86 14 04 00 00 74 39 DC 25");
+	if (pattern.size() != 1)
+	{
+		spd::log()->error("{} -> pattern found {} times, not patching", __FUNCTION__, pattern.size());
+		return;
+	}
+
+	uint8_t* start = pattern.get_first<uint8_t>(0);
+	injector::MakeInline<DoorFallStep>(start, start + 0x8B);
+	spd::log()->info("{} -> falling door scaled by frame time", __FUNCTION__);
+}
+
 static void DoorSpeedFix()
 {
 	// Anchor: the swing's pi/7 step load. The door routines span about 0x5C4F80 - 0x5CC400, with this at 0x5CAC38
@@ -4156,6 +4194,7 @@ void re4t::init::FrameRateFixes()
 	StunKickEventFix<0x04>("F6 86 8B 02 00 00 04 74 0A 81 8E B0 04 00 00 00 00 00 40");
 	GanadoClimbCollisionFix();
 	DoorSpeedFix();
+	DoorFallFix();
 	HarpoonFix();
 	LaserDotFix();
 	ThrownSpinFix();
