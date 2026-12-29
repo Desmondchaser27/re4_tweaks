@@ -241,6 +241,8 @@ struct MOTION_INFO
   Vec Pos_dist_90;
   Vec Pos_world_9C;
   struct SEQUENCE_DATA *pSeq_top_A8;
+  // Many sounds instead test the motion frame (float at cModel+0x290): "frame within 0.3 of N" (two constants 0.6 apart), then a call
+  // to the sound queue bio4.exe+0xADD0. See AnimFrameSoundFix (FrameRateFixes.cpp).
   // Seq_AC / Seq_old_B0: the current sequence key. Low word = position inside the animation in 1/64 frame units, high word = event bits of
   // the key. The sequencer (function bio4.exe+0x25FC30) copies Seq_AC into Seq_old_B0 every tick, and the game reads the event bits from
   // Seq_old_B0. Note that FixSoundRepeat (AnimEventRepeatFix) replaces this copy and on repeat ticks clears only
