@@ -67,11 +67,16 @@ public:
 	uint8_t m_Hokan_549;
 	uint8_t m_BbtnCnt_54A;
 	float m_CmdTimer_54C;
+	// Del Lago: vertical harpoon aim, stepped by the pad aim code (bio4.exe+0x4EF9D5..0x4EFC50).
+	// Stick values it reads are at bio4.exe+0x85F788 / +0x85F78C, scaled by deltaTime while the spear is out
 	float m_Blend_550;
 	int32_t m_SeId_554;
 	cEm* m_pEm_558;
+	// Del Lago boat: +0x41C sway amplitude vector (x0.96 per tick), +0x428 / +0x430 sway phases
+	// (+pi/10, +pi/9 per tick), updated at bio4.exe+0x4EA33D..0x4EA373
 	cEm* m_pBoat_55C;
 	cObj* m_pSpear_560;
+	// Also the sideways harpoon aim in the Del Lago fight
 	float m_BoatPlDir_564;
 	uint32_t m_GachaCtr_568;
 	uint8_t m_SplashCtr_56C;
