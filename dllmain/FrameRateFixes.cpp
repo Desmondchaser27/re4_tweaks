@@ -339,6 +339,69 @@ static void StunKickEventFix(const char* patternStr)
 	spd::log()->info("{} -> stunned enemy kick fix applied (event bit {:#x})", __FUNCTION__, EventBit);
 }
 
+// Last event armed by each sequencer, and whether the current tick repeats it.
+struct AnimEventSlot { const uint8_t* seq; uint16_t events; uint16_t pos; uint32_t frame; bool repeat; };
+static AnimEventSlot s_animEventSlots[64];
+static AnimEventSlot& AnimEventSlotFor(const uint8_t* seq) { return s_animEventSlots[((uintptr_t)seq >> 4) & 63]; }
+
+// Event sound repeat fix.
+// The repeat fix below has to leave the high event byte (em+0x28B) set on repeat ticks, but many of its bits also trigger
+// sounds (swings, footsteps, ...), which then play 2-4 times at 60/120 FPS. Each `test byte ptr [reg+28Bh], bit` / `jz` whose
+// block queues a sound is replaced with a call that reports the bit as clear on repeat ticks. Other readers are unaffected.
+static bool __cdecl EventSoundBitSet(uint32_t bit, const uint8_t* em)
+{
+	if (!(em[0x28B] & bit))
+		return false;
+	const uint8_t* seq = em + 0x1D8;
+	const AnimEventSlot& slot = AnimEventSlotFor(seq);
+	return !(re4t::cfg->bFixSoundRepeat && slot.seq == seq && slot.repeat);
+}
+
+static void EventSoundRepeatFix(uintptr_t queueFn)
+{
+	auto pattern = hook::pattern("F6 ? 8B 02 00 00 ?");
+	uint8_t* thunks = (uint8_t*)VirtualAlloc(nullptr, 0x2000, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+	if (!queueFn || !thunks)
+		return;
+
+	int applied = 0;
+	pattern.for_each_result([&](hook::pattern_match match) {
+		uint8_t* test = match.get<uint8_t>(0);
+		const uint8_t reg = test[1] & 7;
+		if ((test[1] & 0xF8) != 0x80 || reg == 4 || applied >= 256) // test r/m8, imm8 with a plain register base
+			return;
+
+		// Find the jz that skips the block (a few flag-neutral instructions may sit in between)
+		uint8_t* block = nullptr;
+		uint8_t* end = nullptr;
+		for (uint8_t* p = test + 7; p < test + 20 && !block; p++)
+		{
+			if (p[0] == 0x74)
+				block = p + 2, end = block + (int8_t)p[1];
+			else if (p[0] == 0x0F && p[1] == 0x84)
+				block = p + 6, end = block + *(int32_t*)(p + 2);
+		}
+		if (!block || end <= block || end > block + 0x200)
+			return;
+
+		bool playsSound = false;
+		for (uint8_t* p = block; p + 5 <= end && !playsSound; p++)
+			playsSound = p[0] == 0xE8 && uintptr_t(p + 5 + *(int32_t*)(p + 1)) == queueFn;
+		if (!playsSound)
+			return;
+
+		// pushad / push reg / push bit / call EventSoundBitSet / add esp, 8 / test al, al / popad / ret
+		uint8_t* t = thunks + applied * 32;
+		uint8_t code[] = { 0x60, uint8_t(0x50 + reg), 0x6A, test[6], 0xE8, 0, 0, 0, 0, 0x83, 0xC4, 0x08, 0x84, 0xC0, 0x61, 0xC3 };
+		*(int32_t*)(code + 5) = int32_t((uint8_t*)&EventSoundBitSet - (t + 9));
+		memcpy(t, code, sizeof(code));
+		injector::MakeNOP(test, 7, true);
+		injector::MakeCALL(test, t, true);
+		applied++;
+	});
+	spd::log()->info("{} -> {} sound event checks guarded", __FUNCTION__, applied);
+}
+
 static void AnimEventRepeatFix()
 {
 	auto pattern = hook::pattern("8B 91 AC 00 00 00 89 91 B0 00 00 00 8B 91 A8 00 00 00");
@@ -360,9 +423,10 @@ static void AnimEventRepeatFix()
 			// the current key. Events show up on several ticks of the same key, with gaps, so tick counting can't be used:
 			// a given event is re-armed only once the animation has moved a whole frame (64 units) past where it was last
 			// armed. This depends on the animation position only, so it holds at any frame rate.
-			struct Slot { const uint8_t* seq; uint16_t events; uint16_t pos; uint32_t frame; };
-			static Slot slots[64] = {};
-			Slot& slot = slots[((uintptr_t)seq >> 4) & 63];
+			AnimEventSlot& slot = AnimEventSlotFor(seq);
+
+			if (slot.seq == seq)
+				slot.repeat = false;
 
 			if (!re4t::cfg->bFixSoundRepeat)
 			{
@@ -391,11 +455,12 @@ static void AnimEventRepeatFix()
 
 			if (sameEventStillActive)
 			{
+				slot.repeat = true;
 				// Keep the position updating but don't re-arm the one-shot event. Only the low event byte (em+0x28A, footsteps etc.) is
 				// cleared; some consumers never clear it, so a stale value would replay its sound every tick.
 				// The high byte (em+0x28B) is left alone: the game reads its bits as state windows on every tick of the key (climbing,
-				// jumping, landing checks, kick prompts), as it sees them at 30 FPS. Sounds that repeat because of one of those bits
-				// have to be stopped where they are queued (HitSoundOnce / SiteGuard), not here.
+				// jumping, landing checks, kick prompts), as it sees them at 30 FPS. Sounds triggered by those bits are handled by
+				// EventSoundRepeatFix.
 				*(uint32_t*)(seq + 0xB0) = pos | (uint32_t(events & 0xFF00) << 16);
 				return;
 			}
@@ -404,6 +469,7 @@ static void AnimEventRepeatFix()
 			slot.events = events;
 			slot.pos = pos;
 			slot.frame = frame;
+			slot.repeat = false;
 			*(uint32_t*)(seq + 0xB0) = entry;
 		}
 	}; injector::MakeInline<AnimEventCopy>(pattern.get(0).get<uint8_t>(0), pattern.get(0).get<uint8_t>(12));
@@ -3150,6 +3216,7 @@ void re4t::init::FrameRateFixes()
 	TurnStepFix();
 	AngleApproachFix();
 	HitSoundOnce_Install();
+	EventSoundRepeatFix((uintptr_t)HitSoundOnce<0>::orig);
 	AnimEventRepeatFix(); // replaces the old SeConsume_Install() sound filter
 	StunKickEventFix<0x02>("F6 86 8B 02 00 00 02 74 0A 81 8E B0 04 00 00 00 00 00 40");
 	StunKickEventFix<0x04>("F6 86 8B 02 00 00 04 74 0A 81 8E B0 04 00 00 00 00 00 40");
