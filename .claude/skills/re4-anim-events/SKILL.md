@@ -10,10 +10,12 @@ At 60/120 one animation key lasts several ticks. The event word (em+0x28A/0x28B,
 - Keeping it doubled bit-driven sounds: `EventSoundRepeatFix` makes `test [reg+28Bh],bit` checks that queue sounds read clear on repeat ticks.
 - `StunKickEventFix` reads raw +0x287 (forward vs roundhouse kick; em+0x4B0 bit 0x40000000).
 - Climbing also needs `GanadoClimbCollisionFix` (collision cancels small steps while +0x4B0 & 0x20000).
-- Other doubled sounds: `HitSoundOnce_Install` / `SiteGuard_Install` drop the same cue within the fps/30 window at a call site. Guarding shared voice helpers silenced enemies.
+- Sounds behind a motion frame check ("+0x290 within N+-0.3", two constants 0.6 apart): `AnimFrameSoundFix` guards them all at startup (350 calls on 1.0.6; check that log line). A compare can have a `jne` between `fnstsw` and `test`.
+- Sounds without that check: `SiteGuard_Install` / `HitSoundOnce_Install` drop the same cue within the fps/30 window at a call site (SiteGuard: per emitter). Guarding shared voice helpers silenced enemies.
+- `hook::pattern` has no nibble wildcards (`5?` matched nothing): check the "N call site(s) guarded" log line.
 - Don't wrap the sound queue 0x40ADD0 with a fixed arg count (callers pass 6 to ~16).
 - Ganados have many ids: `IsGanado()`, never `id == 0x13`.
 
-Find a repeating sound: VerboseLog `[SeAlloc]`/`[SeTrace]` call chains. While +0x4B0 & 0x11000 the collision call is skipped, so traces hooked there miss ticks.
+Find a repeating sound: a live hook on the queue (local, untracked `linux-env/re4_scan/selog.py <pid> <log>`, no restart; dropped requests do not show), or VerboseLog `[SeAlloc]`/`[SeTrace]` call chains. While +0x4B0 & 0x11000 the collision call is skipped, so traces hooked there miss ticks.
 Open: footsteps (bank 5 cues 0x10/0x11, caller 0x435F4D) sometimes double.
 Build/test: skill `re4-fps-fix`.
