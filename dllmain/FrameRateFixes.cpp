@@ -1439,6 +1439,50 @@ static int __cdecl HarpoonCrosshair_hook(int a1, int a2, const float* a3, int a4
 	return ret;
 }
 
+// The laser sight dot is a new effect sprite on every tick, and each one stays visible for one 30FPS step,
+// so at higher framerates a moving dot leaves a trail of copies. Hide the previous one when a new one is made
+static int(__cdecl* LaserDot_orig)(int, int, int, uint8_t**, int);
+static float* LaserDotEndPoint;
+static int __cdecl LaserDot_hook(int a1, int a2, int a3, uint8_t** out, int a5)
+{
+	static uint8_t* prev = nullptr;
+	static float prevPos[3];
+	static uint32_t lastFrame = 0;
+
+	const uint32_t frame = *(uint32_t*)((uint8_t*)GlobalPtr() + 0x530C);
+	// The slot may have been reused if the position differs from what the game put there
+	if (prev && frame - lastFrame <= 1 && memcmp(prev + 0x34, prevPos, sizeof(prevPos)) == 0)
+	{
+		*(float*)(prev + 0x74) = 0.0f; // width
+		*(float*)(prev + 0x78) = 0.0f; // height
+	}
+	prev = nullptr;
+	lastFrame = frame;
+
+	const int ret = LaserDot_orig(a1, a2, a3, out, a5);
+	if (ret == 1 && re4t::cfg->bFixTurningSpeed && GlobalPtr()->deltaTime_70 < 1.0f)
+	{
+		prev = *out;
+		memcpy(prevPos, LaserDotEndPoint, sizeof(prevPos)); // copied into the sprite's position after this call
+	}
+	return ret;
+}
+
+static void LaserDotFix()
+{
+	auto spawn = hook::pattern("6A 01 8D 45 E8 50 6A 00 6A 50 6A 00 E8 ? ? ? ? 83 C4 14 83 F8 01");
+	auto endPoint = hook::pattern("68 ? ? ? ? 68 ? ? ? ? 8B CB E8 ? ? ? ? 8B 0D ? ? ? ? 0F B6 91 C0 4F 00 00");
+	if (spawn.size() == 1 && endPoint.size() == 1)
+	{
+		LaserDotEndPoint = *endPoint.get_first<float*>(1);
+		auto call = spawn.get_first<uint8_t>(12);
+		ReadCall(call, LaserDot_orig);
+		InjectHook(call, LaserDot_hook);
+	}
+
+	spd::log()->info("{} -> {} spawn and {} end point match(es)", __FUNCTION__, spawn.size(), endPoint.size());
+}
+
 static void HarpoonFix()
 {
 	auto winY = hook::pattern("8D 48 0F BB 02 00 00 00 83 F9 1E");
@@ -3521,6 +3565,7 @@ void re4t::init::FrameRateFixes()
 	GanadoClimbCollisionFix();
 	DoorSpeedFix();
 	HarpoonFix();
+	LaserDotFix();
 	ThrownSpinFix();
 	PuzzleDoorFix();
 	WellLidFix();
