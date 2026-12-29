@@ -345,3 +345,7 @@ While +0x4B0 & 0x11000 the collision step call is skipped, so a hook on it does 
 
 ### Ashley climbing into / out of a hiding place, 2026-12-29
 - 0x759470 (likely cSubChar hide routine, switch +0xFE): state 0xB per-tick sideways step +0x564 (timer +0x570), state 0xF per-tick forward step 200/(frames-3) (timer +0x56C, set via 0x4269E0 = n + 1 - dt). Fixed by AshleyHideMoveFix; confirmed in game by the user (bin, 120 FPS); other hiding spots not tried.
+
+## Window racks (cEmRack, pushed bookcases)
+
+See dllmain/SDK/emRack.h. 0x5D4120 (hit shake) is timed by dt but re-rolls its jitter every other tick; 0x5D3FA0 (topple) adds speed and 0.01 per tick. Both fixed by RackFix in FrameRateFixes.cpp (certain from disassembly; user confirmed in game at 120 FPS).

@@ -563,6 +563,8 @@ void Framelimiter_Hook(uint8_t isAliveEvt_result)
 	CorpseSinkFix_Update();
 	void ThrownSpinFix_Update(); // FrameRateFixes.cpp
 	ThrownSpinFix_Update();
+	void RackFix_Update(); // FrameRateFixes.cpp
+	RackFix_Update();
 
 	BinocularZoomFix();
 
