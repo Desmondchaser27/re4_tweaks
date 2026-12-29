@@ -4,6 +4,7 @@
 #include "dllmain.h"
 #include "Game.h"
 #include "Settings.h"
+#include "SDK/esp.h"
 
 uint32_t ModelForceRenderAll_EndTick = 0;
 
@@ -1308,6 +1309,90 @@ template <typename T> static void HookFpuLoad(uint8_t* addr)
 	injector::MakeInline<T>(addr, addr + 6);
 }
 
+// The crosshair effect spawned by the aim code is only an emitter: on its next 30FPS step it creates the sprite
+// that is actually drawn. Move that sprite to the current aim position on every tick
+namespace HarpoonSprite
+{
+	static float aim[2];
+	static cEspEntry** pool;
+	static uint32_t* poolCount;
+	static cEspEntry* emitters[4];
+	static uint32_t nextEmitter = 0;
+
+	struct Sprite { float* pos; float offset[2]; float written[2]; };
+	static Sprite sprites[20]; // 5 per emitter (circle and 4 bars), up to 4 emitters
+	static uint32_t nextSprite = 0;
+
+	static uint8_t* created = nullptr;
+	static bool capture = false;
+
+	static void Place(Sprite& spr)
+	{
+		for (int i = 0; i < 2; i++)
+			spr.pos[i] = spr.written[i] = aim[i] + spr.offset[i];
+	}
+
+	// Every tick the aim code runs
+	static void Follow(const float* pos)
+	{
+		aim[0] = pos[0];
+		aim[1] = pos[1];
+		for (Sprite& spr : sprites)
+		{
+			if (!spr.pos)
+				continue;
+			// The sprite is gone and its slot reused if the position isn't what we left there
+			if (spr.pos[0] != spr.written[0] || spr.pos[1] != spr.written[1])
+				spr.pos = nullptr;
+			else
+				Place(spr);
+		}
+	}
+
+	static void Reset()
+	{
+		for (Sprite& spr : sprites)
+			spr.pos = nullptr;
+		for (cEspEntry*& e : emitters)
+			e = nullptr;
+	}
+
+	// Object allocator called by the effect emitter
+	static int(__cdecl* Alloc_orig)(uint8_t**, int);
+	static int __cdecl Alloc_hook(uint8_t** out, int type)
+	{
+		const int ret = Alloc_orig(out, type);
+		if (ret && capture)
+			created = *out;
+		return ret;
+	}
+
+	// Effect emit call, parent is the emitting effect entry
+	static int(__cdecl* Emit_orig)(int, cEspEntry*, int, int, int, int, float, int, int, int);
+	static int __cdecl Emit_hook(int a1, cEspEntry* parent, int a3, int a4, int a5, int a6, float a7, int a8, int a9, int a10)
+	{
+		bool ours = false;
+		for (cEspEntry* e : emitters)
+			ours = ours || (e && e == parent);
+		capture = ours && parent->m_id_2 == 0x35;
+		created = nullptr;
+
+		const int ret = Emit_orig(a1, parent, a3, a4, a5, a6, a7, a8, a9, a10);
+
+		if (capture && created)
+		{
+			Sprite& spr = sprites[nextSprite++ % 20];
+			spr.pos = (float*)(created + 0x34);
+			spr.offset[0] = spr.pos[0] - parent->m_pos_60.x;
+			spr.offset[1] = spr.pos[1] - parent->m_pos_60.y;
+
+			Place(spr); // the emitter's position can be a few ticks old
+		}
+		capture = false;
+		return ret;
+	}
+}
+
 // The pad aim code spawns the red crosshair effect every tick, but the effect lives for one 30FPS step,
 // so copies pile up at higher framerates. Spawn it once per 30FPS step instead
 static int(__cdecl* HarpoonCrosshair_orig)(int, int, const float*, int, int, int, int, int, int, int);
@@ -1318,15 +1403,40 @@ static int __cdecl HarpoonCrosshair_hook(int a1, int a2, const float* a3, int a4
 
 	const uint32_t frame = *(uint32_t*)((uint8_t*)GlobalPtr() + 0x530C);
 	elapsed += GlobalPtr()->deltaTime_70;
-	if (frame - lastFrame > 1 || !re4t::cfg->bFixTurningSpeed)
+	const bool started = frame - lastFrame > 1;
+	if (started || !re4t::cfg->bFixTurningSpeed)
 		elapsed = 1.0f; // just started aiming
 	lastFrame = frame;
+
+	using namespace HarpoonSprite;
+	if (started)
+		Reset();
+	if (pool)
+		Follow(a3);
 
 	if (elapsed < 1.0f)
 		return 0;
 
 	elapsed -= 1.0f;
-	return HarpoonCrosshair_orig(a1, a2, a3, a4, a5, a6, a7, a8, a9, a10);
+	if (!pool || GlobalPtr()->deltaTime_70 >= 1.0f)
+		return HarpoonCrosshair_orig(a1, a2, a3, a4, a5, a6, a7, a8, a9, a10);
+
+	// Remember the new emitter, so its sprite can be picked out when it gets created
+	static std::vector<bool> wasAlive;
+	const uint32_t count = *poolCount;
+	wasAlive.assign(count, false);
+	for (uint32_t i = 0; i < count; i++)
+		wasAlive[i] = ((*pool)[i].be_flag_10 & 3) == 1;
+
+	const int ret = HarpoonCrosshair_orig(a1, a2, a3, a4, a5, a6, a7, a8, a9, a10);
+
+	for (uint32_t i = 0; i < count; i++)
+	{
+		cEspEntry* e = &(*pool)[i];
+		if (!wasAlive[i] && (e->be_flag_10 & 3) == 1 && e->m_id_2 == 0x35)
+			emitters[nextEmitter++ % 4] = e;
+	}
+	return ret;
 }
 
 static void HarpoonFix()
@@ -1379,6 +1489,24 @@ static void HarpoonFix()
 		ReadCall(call, HarpoonCrosshair_orig);
 		InjectHook(call, HarpoonCrosshair_hook);
 		spd::log()->info("{} -> harpoon crosshair fix applied", __FUNCTION__);
+
+		auto poolPat = hook::pattern("8B 0D ? ? ? ? 8B 15 ? ? ? ? 8B C1 69 C0 D0 00 00 00");
+		auto alloc = hook::pattern("0F B6 56 01 52 8D 45 BC 50 E8");
+		auto emit = hook::pattern("52 51 57 56 E8 ? ? ? ? 83 C4 28 85 C0");
+		if (poolPat.size() >= 1 && alloc.size() == 1 && emit.size() == 1)
+		{
+			using namespace HarpoonSprite;
+			poolCount = *poolPat.get(0).get<uint32_t*>(2);
+			pool = *poolPat.get(0).get<cEspEntry**>(8);
+			ReadCall(alloc.get_first<uint8_t>(9), Alloc_orig);
+			InjectHook(alloc.get_first<uint8_t>(9), Alloc_hook);
+			ReadCall(emit.get_first<uint8_t>(4), Emit_orig);
+			InjectHook(emit.get_first<uint8_t>(4), Emit_hook);
+			spd::log()->info("{} -> harpoon crosshair smoothing applied", __FUNCTION__);
+		}
+		else
+			spd::log()->error("{} -> crosshair sprite patterns found {}/{}/{} times, not smoothing", __FUNCTION__,
+				poolPat.size(), alloc.size(), emit.size());
 	}
 	else
 		spd::log()->error("{} -> crosshair pattern found {} times, not patching", __FUNCTION__, cross.size());

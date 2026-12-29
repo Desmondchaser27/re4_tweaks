@@ -20,6 +20,6 @@ dinput8.dll mod for RE4 UHD. 32-bit MSVC C++, built on Linux with cl.exe under W
 
 ## SDK and notes
 - Before a fix, search `dllmain/SDK/` and `FUNCTIONS.md`. Extend existing classes (grep name, vtable, ctor, size); define classes only in `SDK/`, grouping large families in subfolders.
-- Record every finding in `FUNCTIONS.md` first, then SDK headers, marking unconfirmed names as estimates. Update the other notes too. SDK changes get their own PR.
+- Record every finding in `FUNCTIONS.md` first, then SDK headers, marking unconfirmed names as estimates. Update the other notes too. SDK and notes updates go in the same PR as the fix that needs them.
 - Classes: true base class, fields suffixed with hex offset (`pos_94`), gaps `uint8_t emunk_XXX[n]`, `assert_size`, comment vtable/ctor/dtor addresses (vtable slot 0 = destructor thunk). Comment unknown fields with a guess and confidence.
 - Addresses in SDK comments: `bio4.exe+0x<absolute-0x400000>` plus what it is; heap addresses stay absolute, marked run-specific.

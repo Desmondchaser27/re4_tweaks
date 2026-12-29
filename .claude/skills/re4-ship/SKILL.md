@@ -18,4 +18,4 @@ Addresses: `bio4.exe+0x<absolute-0x400000>` plus what it is; heap addresses abso
 ```bash
 cd ~/Documents/GitHub/re4_tweaks && git fetch -q origin && git worktree add <scratchpad>/wt -b <branch> origin/master
 ```
-- Fix and SDK notes are separate PRs. After the user merges: `git fetch -q origin master:master`.
+- SDK and notes updates go in the same PR as the fix. After the user merges: `git fetch -q origin master:master`.
