@@ -349,3 +349,9 @@ While +0x4B0 & 0x11000 the collision step call is skipped, so a hook on it does 
 ## Window racks (cEmRack, pushed bookcases)
 
 See dllmain/SDK/emRack.h. 0x5D4120 (hit shake) is timed by dt but re-rolls its jitter every other tick; 0x5D3FA0 (topple) adds speed and 0.01 per tick. Both fixed by RackFix in FrameRateFixes.cpp (certain from disassembly; user confirmed in game at 120 FPS).
+
+## Del Lago thrown harpoon (2026-12-29)
+- Spawn bio4.exe+0x4EC820 -> +0x325D70 (object id 0x1B, only caller), stored at pl+0x560. Throw +0x4ECD30 -> +0x324DF0 (velocity at +0x370, speed 2000/tick, routine 1.5) (certain).
+- State table 0xC17554 (by +0xFD): 0 idle 0x723DA0, 1 sink 0x723E20, 2 delete 0x723FB0, 3 stuck 0x7250F0, 4 loose physics 0x723FF0, 5 flight 0x725980 (certain).
+- Flight: vel.y -= 15 and pos += vel every tick; its timers +0x330/+0x334 already use deltaTime. Fixed in HarpoonFix() (bFixMovingGeometrySpeed).
+- State 4 (0x723FF0) has per-tick gravity (10) too; not examined or changed.
