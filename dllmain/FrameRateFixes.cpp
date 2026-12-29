@@ -6,6 +6,7 @@
 #include "dllmain.h"
 #include "Game.h"
 #include "Settings.h"
+#include "SDK/emRack.h"
 #include "SDK/esp.h"
 
 uint32_t ModelForceRenderAll_EndTick = 0;
@@ -957,6 +958,59 @@ static void ThrownSpinFix()
 		injector::WriteMemory<uint32_t>(addr, (uint32_t)&s_thrownSpinStep, true);
 	}
 	spd::log()->info("{} -> thrown object spin step scaled by frame time (3 sites)", __FUNCTION__);
+}
+
+// Window racks (cEmRack, the bookcases pushed in front of windows) while enemies attack them. Two per-tick assumptions:
+//   - the hit shake (routine 1.3, function 0x5D4120) lasts a time-based 7 30 FPS frames, but re-rolls its jitter on every other tick,
+//     so it rattled 2x / 4x faster at 60 / 120 FPS;
+//   - the topple (routine 1.1, function 0x5D3FA0) adds its speed to the angle and 0.01 to the speed every tick. The 0.01 is scaled by dt^2,
+//     which makes the stored speed a per-tick step, so no other instruction has to change.
+static double s_rackFallAccel = 0.01;
+
+void RackFix_Update()
+{
+	const float dt = GlobalPtr()->deltaTime_70;
+	s_rackFallAccel = re4t::cfg->bFixMovingGeometrySpeed && dt > 0.0f ? 0.01 * dt * dt : 0.01;
+}
+
+static double(__cdecl* RackShakeRandom)() = nullptr;
+
+struct RackShakeHook
+{
+	void operator()(injector::reg_pack& regs)
+	{
+		_asm { fstp st(0) } // the 0.0 the replaced code stores
+
+		const float dt = GlobalPtr()->deltaTime_70;
+		uint32_t ticksPerStep = 1;
+		if (re4t::cfg->bFixMovingGeometrySpeed && dt > 0.0f && dt < 1.0f)
+			ticksPerStep = (uint32_t)(1.0f / dt + 0.5f);
+
+		const uint32_t frame = GlobalPtr()->frameCounter_530C;
+		if (frame % ticksPerStep)
+			return; // hold the pose until the next 30 FPS step
+
+		float angle = 0.0f;
+		if ((frame / ticksPerStep) & 1)
+			angle = (float)((RackShakeRandom() + 1.0) * 0.02454369328916073);
+		*(float*)(regs.edi + 0xA0) = angle;
+	}
+};
+
+static void RackFix()
+{
+	auto shake = hook::pattern("D9 9F A0 00 00 00 8B 0D ? ? ? ? F6 81 0C 53 00 00 01 74 27 E8 ? ? ? ? DD 05 ? ? ? ? DC C9 DE C1 D9 9F A0 00 00 00");
+	auto fall = hook::pattern("D9 86 10 04 00 00 DC 05 ? ? ? ? D9 9E 10 04 00 00");
+	if (shake.size() != 1 || fall.size() != 1)
+	{
+		spd::log()->info("{} -> pattern matches: shake {} / 1, fall {} / 1, not applied", __FUNCTION__, shake.size(), fall.size());
+		return;
+	}
+	uint8_t* block = shake.get_first<uint8_t>(0);
+	ReadCall(block + 21, RackShakeRandom);
+	injector::MakeInline<RackShakeHook>(block, block + 42);
+	injector::WriteMemory<uint32_t>(fall.get_first<uint8_t>(8), (uint32_t)&s_rackFallAccel, true);
+	spd::log()->info("{} -> window rack shake and topple scaled by frame time", __FUNCTION__);
 }
 
 // Insignia puzzle in the Village Chief's house (the rotating orb, and the sliding door that opens once it is solved). Both are driven by a small
@@ -4046,6 +4100,7 @@ void re4t::init::FrameRateFixes()
 	HarpoonFix();
 	LaserDotFix();
 	ThrownSpinFix();
+	RackFix();
 	PuzzleDoorFix();
 	WellLidFix();
 	HideLidFix();
