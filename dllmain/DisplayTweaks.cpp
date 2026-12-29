@@ -80,7 +80,7 @@ static void BinocularZoomFix()
 	static int sign = 0;
 	static std::vector<float> ramp; // per-tick steps the game took since the stick was pushed, i.e. the 30 FPS ramp
 
-	float* pT = (float*)((uint8_t*)CamCtrl + 0x5B4);
+	float* pT = &CamCtrl->m_BinoZoom_5B4;
 	const float t = *pT;
 	const float fovy = CamCtrl->Camera_60.CamPoint_A4.Fovy_1C;
 
@@ -142,7 +142,7 @@ static bool BinocularAimActive()
 	if (!CamCtrl || !re4t::cfg->bFixBinocularZoomSpeed || GlobalPtr()->deltaTime_70 >= 0.999f)
 		return false;
 
-	const float t = *(float*)((uint8_t*)CamCtrl + 0x5B4);
+	const float t = CamCtrl->m_BinoZoom_5B4;
 	const float fovy = CamCtrl->Camera_60.CamPoint_A4.Fovy_1C;
 	return t >= 0.0f && t <= 1.0f && std::fabs(fovy - (45.0f - 42.0f * t)) < 0.05f;
 }
@@ -275,7 +275,7 @@ static void EventWatch_Update()
 	volatile uint32_t* target = nullptr;
 	if (CamCtrl)
 	{
-		const float zt = *(float*)((uint8_t*)CamCtrl + 0x5B4);
+		const float zt = CamCtrl->m_BinoZoom_5B4;
 		const float zf = CamCtrl->Camera_60.CamPoint_A4.Fovy_1C;
 		if (zt >= 0.0f && zt <= 1.0f && std::fabs(zf - (45.0f - 42.0f * zt)) < 0.05f)
 			target = (volatile uint32_t*)((uint8_t*)CamCtrl + 0x594);
@@ -600,7 +600,7 @@ void Framelimiter_Hook(uint8_t isAliveEvt_result)
 		// Binocular pan: while the binoculars drive the camera, log which dwords of the camera controller changed this tick
 		if (CamCtrl)
 		{
-			const float zt = *(float*)((uint8_t*)CamCtrl + 0x5B4);
+			const float zt = CamCtrl->m_BinoZoom_5B4;
 			const float zf = CamCtrl->Camera_60.CamPoint_A4.Fovy_1C;
 			const bool bino = zt >= 0.0f && zt <= 1.0f && std::fabs(zf - (45.0f - 42.0f * zt)) < 0.05f;
 			static uint32_t snap[0x768 / 4];
@@ -638,7 +638,7 @@ void Framelimiter_Hook(uint8_t isAliveEvt_result)
 		// Binocular camera object (CamCtrl->m_pProc_710): log which of its dwords change each tick while the binoculars are up
 		if (CamCtrl && CamCtrl->m_pProc_710)
 		{
-			const float zt = *(float*)((uint8_t*)CamCtrl + 0x5B4);
+			const float zt = CamCtrl->m_BinoZoom_5B4;
 			const float zf = CamCtrl->Camera_60.CamPoint_A4.Fovy_1C;
 			const bool bino = zt >= 0.0f && zt <= 1.0f && std::fabs(zf - (45.0f - 42.0f * zt)) < 0.05f;
 			static uint32_t psnap[0x400 / 4];

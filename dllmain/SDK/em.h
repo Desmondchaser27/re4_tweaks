@@ -95,7 +95,7 @@ public:
 	uint16_t Auto_item_flg_3E4;
 	uint8_t emunk_3E6[2];
 	uint32_t flags_3E8;
-	Vec emunk_field_3EC;
+	Vec rootMove_3EC; // movement given by the model; the cloth motion routines use it instead of the root part's when bit 0 of flags_3E8 is set
 	Vec target_offset1_3F8;
 	int32_t target_parts1_404;
 

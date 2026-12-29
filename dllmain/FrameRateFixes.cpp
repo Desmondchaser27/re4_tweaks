@@ -6,8 +6,13 @@
 #include "dllmain.h"
 #include "Game.h"
 #include "Settings.h"
+#include "SDK/emBoat.h"
+#include "SDK/emDoor.h"
 #include "SDK/emRack.h"
 #include "SDK/esp.h"
+#include "SDK/etcObj.h"
+#include "SDK/scriptTask.h"
+#include "SDK/subChar.h"
 
 uint32_t ModelForceRenderAll_EndTick = 0;
 
@@ -269,11 +274,11 @@ static void SeAlloc_Install()
 // seq is the motion sequencer embedded in an enemy at +0x1D8; true when that enemy is a Ganado in one of the obstacle climb or jump routines.
 static bool ClimbingGanado(const uint8_t* seq)
 {
-	const uint8_t* em = seq - 0x1D8;
-	if (IsBadReadPtr(em + 0xF8, 0x10))
+	const cModel* em = (const cModel*)(seq - offsetof(cModel, Motion_1D8));
+	if (IsBadReadPtr(&em->guid_F8, 0x10))
 		return false;
-	const uint8_t r1 = em[0xFD];
-	return IsGanado(em[0x100]) && em[0xFC] == 1 && (r1 == 60 || r1 == 61 || r1 == 63 || r1 == 67 || r1 == 68);
+	const uint8_t r1 = em->r_no_1_FD;
+	return IsGanado(em->id_100) && em->r_no_0_FC == 1 && (r1 == 60 || r1 == 61 || r1 == 63 || r1 == 67 || r1 == 68);
 }
 
 // Ganado climb collision fix.
@@ -286,9 +291,9 @@ typedef void(__fastcall* GanadoCollisionFn)(void*, void*, void*, int);
 static GanadoCollisionFn GanadoCollisionOrig = nullptr;
 static void __fastcall GanadoCollisionHook(void* mgr, void* edx, void* em, int arg)
 {
-	uint8_t* b = (uint8_t*)em;
-	if (re4t::cfg->bFixEnemyBehaviorAtHigherFPS && GlobalPtr()->deltaTime_70 < 1.0f && em && !IsBadReadPtr(b + 0x4B0, 4) &&
-		ClimbingGanado(b + 0x1D8) && (*(uint32_t*)(b + 0x4B0) & 0x20000))
+	cEm10* ganado = (cEm10*)em;
+	if (re4t::cfg->bFixEnemyBehaviorAtHigherFPS && GlobalPtr()->deltaTime_70 < 1.0f && em && !IsBadReadPtr(&ganado->Be_flg_4B0, 4) &&
+		ClimbingGanado((uint8_t*)em + offsetof(cModel, Motion_1D8)) && (ganado->Be_flg_4B0 & 0x20000))
 		return;
 	GanadoCollisionOrig(mgr, edx, em, arg);
 }
@@ -321,11 +326,13 @@ struct StunKickEventTest
 {
 	void operator()(injector::reg_pack& regs)
 	{
-		uint8_t* em = (uint8_t*)regs.esi;
+		cEm10* em = (cEm10*)regs.esi;
+		const cModel* model = (const cModel*)regs.esi;
 		// +0x28B is the copy the game reads, +0x287 the unfiltered one. With the option off, keep the original test.
-		const uint8_t events = em[re4t::cfg->bFixEnemyBehaviorAtHigherFPS ? 0x287 : 0x28B];
+		const int32_t& key = re4t::cfg->bFixEnemyBehaviorAtHigherFPS ? model->Motion_1D8.Seq_AC : model->Motion_1D8.Seq_old_B0;
+		const uint8_t events = uint8_t(uint32_t(key) >> 24);
 		if (events & EventBit)
-			*(uint32_t*)(em + 0x4B0) |= 0x40000000;
+			em->Be_flg_4B0 |= 0x40000000;
 	}
 };
 
@@ -354,9 +361,10 @@ static AnimEventSlot& AnimEventSlotFor(const uint8_t* seq) { return s_animEventS
 // block queues a sound is replaced with a call that reports the bit as clear on repeat ticks. Other readers are unaffected.
 static bool __cdecl EventSoundBitSet(uint32_t bit, const uint8_t* em)
 {
-	if (!(em[0x28B] & bit))
+	const MOTION_INFO& motion = ((const cModel*)em)->Motion_1D8;
+	if (!((uint32_t(motion.Seq_old_B0) >> 24) & bit))
 		return false;
-	const uint8_t* seq = em + 0x1D8;
+	const uint8_t* seq = (const uint8_t*)&motion;
 	const AnimEventSlot& slot = AnimEventSlotFor(seq);
 	return !(re4t::cfg->bFixSoundRepeat && slot.seq == seq && slot.repeat);
 }
@@ -419,8 +427,9 @@ static void AnimEventRepeatFix()
 	{
 		void operator()(injector::reg_pack& regs)
 		{
-			uint8_t* seq = (uint8_t*)regs.ecx;
-			const uint32_t entry = *(uint32_t*)(seq + 0xAC);
+			MOTION_INFO* motion = (MOTION_INFO*)regs.ecx;
+			const uint8_t* seq = (const uint8_t*)motion;
+			const uint32_t entry = motion->Seq_AC;
 			regs.edx = entry; // what the original code leaves in edx
 
 			// +0xAC: low word = position inside the animation in 1/64 frame units (changes every tick), high word = event bytes of
@@ -434,7 +443,7 @@ static void AnimEventRepeatFix()
 
 			if (!re4t::cfg->bFixSoundRepeat)
 			{
-				*(uint32_t*)(seq + 0xB0) = entry; // fix switched off: original behavior
+				motion->Seq_old_B0 = entry; // fix switched off: original behavior
 				return;
 			}
 
@@ -444,7 +453,7 @@ static void AnimEventRepeatFix()
 
 			if (events == 0)
 			{
-				*(uint32_t*)(seq + 0xB0) = entry; // nothing to arm
+				motion->Seq_old_B0 = entry; // nothing to arm
 				return;
 			}
 
@@ -465,7 +474,7 @@ static void AnimEventRepeatFix()
 				// The high byte (em+0x28B) is left alone: the game reads its bits as state windows on every tick of the key (climbing,
 				// jumping, landing checks, kick prompts), as it sees them at 30 FPS. Sounds triggered by those bits are handled by
 				// EventSoundRepeatFix.
-				*(uint32_t*)(seq + 0xB0) = pos | (uint32_t(events & 0xFF00) << 16);
+				motion->Seq_old_B0 = pos | (uint32_t(events & 0xFF00) << 16);
 				return;
 			}
 
@@ -474,7 +483,7 @@ static void AnimEventRepeatFix()
 			slot.pos = pos;
 			slot.frame = frame;
 			slot.repeat = false;
-			*(uint32_t*)(seq + 0xB0) = entry;
+			motion->Seq_old_B0 = entry;
 		}
 	}; injector::MakeInline<AnimEventCopy>(pattern.get(0).get<uint8_t>(0), pattern.get(0).get<uint8_t>(12));
 
@@ -882,7 +891,7 @@ struct DoorEase
 	}
 };
 
-template<uint32_t Offset, int Ticks>
+template<int32_t cEmDoor::* Timer, int Ticks>
 struct DoorTimerInit
 {
 	void operator()(injector::reg_pack& regs)
@@ -894,7 +903,7 @@ struct DoorTimerInit
 			if (dt > 0.0f)
 				ticks = int(float(Ticks) / dt + 0.5f);
 		}
-		*(int*)(regs.esi + Offset) = ticks;
+		((cEmDoor*)regs.esi)->*Timer = ticks;
 	}
 };
 
@@ -912,7 +921,7 @@ struct DoorPushCancelWindow
 			if (dt > 0.0f)
 				ticks = int(float(ticks) / dt + 0.5f);
 		}
-		*(int*)(regs.edi + 0x428) = ticks;
+		((cPlayer*)regs.edi)->m_Work0_428 = ticks;
 	}
 };
 
@@ -993,7 +1002,7 @@ struct RackShakeHook
 		float angle = 0.0f;
 		if ((frame / ticksPerStep) & 1)
 			angle = (float)((RackShakeRandom() + 1.0) * 0.02454369328916073);
-		*(float*)(regs.edi + 0xA0) = angle;
+		((cCoord*)regs.edi)->ang_A0.x = angle;
 	}
 };
 
@@ -1024,7 +1033,7 @@ static void RackFix()
 static const double kPuzzleSlideStep = 22.22222137451172;
 static const int kPuzzleCopies = 2;
 static double s_puzzleSlideStep[kPuzzleCopies] = { kPuzzleSlideStep, kPuzzleSlideStep };
-static uint32_t s_puzzleStatePtrAddr[kPuzzleCopies] = {}; // address of the pointer to the puzzle state block (byte +1 = state, dword +0x10 = slide tick counter)
+static uint32_t s_puzzleStatePtrAddr[kPuzzleCopies] = {}; // address of the pointer to the puzzle state block (INSIGNIA_PUZZLE_STATE)
 static uint8_t* s_puzzleOrbStepImm[kPuzzleCopies] = {};
 typedef void(__cdecl* PuzzleFn)();
 static PuzzleFn s_puzzleSlideOrig[kPuzzleCopies] = {};
@@ -1035,14 +1044,14 @@ static void __cdecl PuzzleSlide_Hook()
 {
 	static float phase = 0.0f;
 	const float dt = GlobalPtr()->deltaTime_70;
-	uint8_t* state = s_puzzleStatePtrAddr[N] ? *(uint8_t**)s_puzzleStatePtrAddr[N] : nullptr;
-	if (re4t::cfg->bFixMovingGeometrySpeed && dt > 0.0f && dt < 1.0f && state && state[1] == 1)
+	INSIGNIA_PUZZLE_STATE* state = s_puzzleStatePtrAddr[N] ? *(INSIGNIA_PUZZLE_STATE**)s_puzzleStatePtrAddr[N] : nullptr;
+	if (re4t::cfg->bFixMovingGeometrySpeed && dt > 0.0f && dt < 1.0f && state && state->state_1 == 1)
 	{
 		s_puzzleSlideStep[N] = kPuzzleSlideStep * dt;
 		const float prev = phase;
 		phase += dt;
 		if (std::floor(phase) <= std::floor(prev))
-			*(int32_t*)(state + 0x10) -= 1;
+			state->slideTicks_10 -= 1;
 	}
 	else
 	{
@@ -1111,17 +1120,17 @@ static void PuzzleDoorFix()
 // does not move at 30 Hz, blends the lid's angle from the previous step to the new one over those ticks (the script reads the angle back, so each step
 // ends on the exact value). Functions: Chief's House 0x8CD7F0 (two copies, like the puzzle), Farm 0x8C9370.
 typedef void(__cdecl* WaitFn)(int);
-typedef uint8_t*(__cdecl* GetObjFn)(int);
-typedef void(__cdecl* LidFn)(uint8_t*);
-struct WellLidSite { uint32_t ret; int angOff; int objId; int argIdObjOff; bool final; };
+typedef cModel*(__cdecl* GetObjFn)(int);
+typedef void(__cdecl* LidFn)(WellLidFarmTaskArg*);
+struct WellLidSite { uint32_t ret; int angOff; int objId; bool idFromFarmArg; bool final; };
 static WaitFn s_wellLidWait = nullptr;
 static GetObjFn s_wellLidGetObj = nullptr;
 static std::vector<WellLidSite> s_wellLidSites;
-static uint8_t* s_farmLidArg = nullptr; // argument block of the running Farm lid task: +4 = id of the lid object
+static WellLidFarmTaskArg* s_farmLidArg = nullptr; // argument block of the running Farm lid task
 static LidFn s_farmLidOrig = nullptr;
 static float s_wellLidPrev = std::numeric_limits<float>::quiet_NaN();
 
-static void __cdecl FarmLid_Hook(uint8_t* arg)
+static void __cdecl FarmLid_Hook(WellLidFarmTaskArg* arg)
 {
 	s_farmLidArg = arg;
 	s_farmLidOrig(arg);
@@ -1141,12 +1150,12 @@ static void __cdecl WellLidWait_Hook(int n)
 	if (site && ticks > 1 && s_wellLidGetObj)
 	{
 		int id = site->objId;
-		if (site->argIdObjOff >= 0)
-			id = s_farmLidArg ? *(int*)(s_farmLidArg + site->argIdObjOff) : -1;
-		uint8_t* obj = id >= 0 ? s_wellLidGetObj(id) : nullptr; // the lid (its first child part holds the angle the script changes)
-		uint8_t* part = obj ? *(uint8_t**)(obj + 0xF4) : nullptr;
+		if (site->idFromFarmArg)
+			id = s_farmLidArg ? s_farmLidArg->sceneObjIdLid_4 : -1;
+		cModel* obj = id >= 0 ? s_wellLidGetObj(id) : nullptr; // the lid (its first child part holds the angle the script changes)
+		cParts* part = obj ? obj->childParts_F4 : nullptr;
 		if (part)
-			ang = (float*)(part + site->angOff);
+			ang = (float*)((uint8_t*)part + site->angOff);
 	}
 	if (!ang)
 	{
@@ -1166,7 +1175,7 @@ static void __cdecl WellLidWait_Hook(int n)
 }
 
 // Redirects the wait calls at the given offsets of a lid function; all of them must be calls to the same wait function.
-static bool WellLidPatchWaits(uint8_t* fn, const int* offs, int count, int angOff, int objId, int argIdObjOff)
+static bool WellLidPatchWaits(uint8_t* fn, const int* offs, int count, int angOff, int objId, bool idFromFarmArg)
 {
 	uint32_t dest = 0;
 	for (int i = 0; i < count; i++)
@@ -1182,7 +1191,7 @@ static bool WellLidPatchWaits(uint8_t* fn, const int* offs, int count, int angOf
 	s_wellLidWait = (WaitFn)dest;
 	for (int i = 0; i < count; i++)
 	{
-		s_wellLidSites.push_back({ (uint32_t)(fn + offs[i] + 5), angOff, objId, argIdObjOff, i == count - 1 });
+		s_wellLidSites.push_back({ (uint32_t)(fn + offs[i] + 5), angOff, objId, idFromFarmArg, i == count - 1 });
 		injector::MakeCALL(fn + offs[i], WellLidWait_Hook, true);
 	}
 	return true;
@@ -1192,19 +1201,19 @@ static bool WellLidPatchWaits(uint8_t* fn, const int* offs, int count, int angOf
 // repeat, so above 30 FPS it opened and slammed shut 2x/4x too fast. Each wait now lasts one 30 FPS frame, with the angle blended in between.
 // The lid object differs per room and copy, but both functions keep it in esi. A third script of this kind (bio4.exe+0x4203D0) already
 // scales its steps by the frame time and is left alone.
-static void __cdecl HideLidWait(uint8_t* obj, int angOff, int n, uint32_t site)
+static void __cdecl HideLidWait(cModel* obj, int angOff, int n, uint32_t site)
 {
-	struct Prev { uint8_t* part; uint32_t site; float ang; ULONGLONG time; };
+	struct Prev { cParts* part; uint32_t site; float ang; ULONGLONG time; };
 	static Prev s_prev = {};
 	const float dt = GlobalPtr()->deltaTime_70;
-	uint8_t* part = obj ? *(uint8_t**)(obj + 0xF4) : nullptr;
+	cParts* part = obj ? obj->childParts_F4 : nullptr;
 	if (!re4t::cfg->bFixMovingGeometrySpeed || n != 1 || !(dt > 0.0f && dt < 1.0f) || !part)
 	{
 		s_wellLidWait(n);
 		return;
 	}
 	const int ticks = std::max(1, (int)std::floor(1.0f / dt + 0.5f));
-	float* ang = (float*)(part + angOff);
+	float* ang = (float*)((uint8_t*)part + angOff);
 	const float a1 = *ang;
 	// the previous step only counts if it ended just now; otherwise it is left over from an earlier opening or closing
 	const bool sameRun = s_prev.part == part && s_prev.site == site && GetTickCount64() - s_prev.time < 100;
@@ -1224,7 +1233,7 @@ static void __declspec(naked) HideLidWaitZ_Hook()
 	{
 		push dword ptr [esp]     // call site
 		push dword ptr [esp + 8] // n
-		push 0xA8                // cParts ang.z
+		push 0xA8                // offset of cParts ang_A0.z
 		push esi
 		call HideLidWait
 		add esp, 16
@@ -1349,9 +1358,9 @@ static void PlayerGapJumpFix()
 	{
 		void operator()(injector::reg_pack& regs)
 		{
-			uint8_t* pl = (uint8_t*)regs.esi;
+			cPlayer* pl = (cPlayer*)regs.esi;
 			const float scale = re4t::cfg->bFixMovingGeometrySpeed ? GlobalPtr()->deltaTime_70 : 1.0f;
-			*(float*)(pl + 0x98) += *(float*)(pl + 0x7B4) * 0.1f * scale;
+			pl->pos_94.y += pl->m_JumpAdjY_7B4 * 0.1f * scale;
 		}
 	}; injector::MakeInline<GapJumpHeightStep>(pattern.get(0).get<uint8_t>(0), pattern.get(0).get<uint8_t>(24));
 
@@ -1370,7 +1379,7 @@ static void WellLidFix()
 		for (size_t c = 0; c < lid.size(); c++)
 		{
 			uint8_t* fn = lid.get(c).get<uint8_t>(0);
-			if (fn[20] != 0xE8 || !WellLidPatchWaits(fn, kWaitSites, 5, 0xA8, 0x30, -1))
+			if (fn[20] != 0xE8 || !WellLidPatchWaits(fn, kWaitSites, 5, offsetof(cCoord, ang_A0.z), 0x30, false))
 			{
 				spd::log()->info("{} -> Chief's House lid copy {} at {:p}: unexpected wait call sites, not applied", __FUNCTION__, c, (void*)fn);
 				continue;
@@ -1392,7 +1401,7 @@ static void WellLidFix()
 		GetObjFn getObj = (GetObjFn)injector::GetBranchDestination(fn + 13).as_int();
 		if (s_wellLidGetObj && s_wellLidGetObj != getObj)
 			spd::log()->info("{} -> Farm lid: unexpected object lookup, not applied", __FUNCTION__);
-		else if (!WellLidPatchWaits(fn, kFarmWaitSites, 4, 0xA0, -1, 4))
+		else if (!WellLidPatchWaits(fn, kFarmWaitSites, 4, offsetof(cCoord, ang_A0.x), -1, true))
 			spd::log()->info("{} -> Farm lid at {:p}: unexpected wait call sites, not applied", __FUNCTION__, (void*)fn);
 		else
 		{
@@ -1544,7 +1553,7 @@ static void ClothMove(ClothMove_t orig, int carryArg, cModel* model, CLOTH_INFO*
 	ClothState& state = clothStates[key];
 
 	// 0x200000: the game asks the routine to reset the cloth to its rest pose (the caller clears the flag, so this step has to be kept)
-	const bool reset = (*(const uint32_t*)((const uint8_t*)model + 4) & 0x200000) != 0;
+	const bool reset = (model->be_flag_4 & 0x200000) != 0;
 	bool fresh = reset || state.parts.size() != info->Num_0 || state.guid != model->guid_F8 || frame - state.frame > 1;
 	for (uint32_t i = 0; !fresh && i < info->Num_0; i++)
 		fresh = state.parts[i].part != ClothGetPart(model, info, info->pCloth_4[i]);
@@ -1580,9 +1589,9 @@ static void ClothMove(ClothMove_t orig, int carryArg, cModel* model, CLOTH_INFO*
 	if (!fresh)
 		root->world_old_7C = state.rootPos;
 
-	float* carry = (float*)((uint8_t*)model + 0x3EC);
+	float* carry = &((cEm*)model)->rootMove_3EC.x; // +0x3EC on the model
 	float carryOld[3];
-	const bool carried = (carryArg < 0 || (uint8_t)(carryArg == 3 ? a3 : a4)) && (*((const uint8_t*)model + 0x3E8) & 1);
+	const bool carried = (carryArg < 0 || (uint8_t)(carryArg == 3 ? a3 : a4)) && (((const cEm*)model)->flags_3E8 & 1);
 	if (carried)
 	{
 		memcpy(carryOld, carry, sizeof(carryOld));
@@ -1594,14 +1603,16 @@ static void ClothMove(ClothMove_t orig, int carryArg, cModel* model, CLOTH_INFO*
 	}
 
 	// cloth state of each part: velocity, position, old position, limits and collision flags
-	struct PartState { uint8_t data[0x19C - 0x150]; };
+	const size_t partStart = offsetof(cParts, cloth_vel_150);
+	static_assert(offsetof(cParts, cloth_vel_150) == 0x150 && offsetof(cParts, cloth_unk_19A) == 0x19A, "cParts cloth layout");
+	struct PartState { uint8_t data[offsetof(cParts, cloth_unk_19A) + 2 - offsetof(cParts, cloth_vel_150)]; };
 	static std::vector<PartState> saved;
 	const float windPhase = info->WindSin_48;
 	if (!keep)
 	{
 		saved.resize(info->Num_0);
 		for (uint32_t i = 0; i < info->Num_0; i++)
-			memcpy(saved[i].data, (const uint8_t*)state.parts[i].part + 0x150, sizeof(PartState));
+			memcpy(saved[i].data, (const uint8_t*)state.parts[i].part + partStart, sizeof(PartState));
 	}
 
 	clothCur = &state;
@@ -1625,7 +1636,7 @@ static void ClothMove(ClothMove_t orig, int carryArg, cModel* model, CLOTH_INFO*
 	else
 	{
 		for (uint32_t i = 0; i < info->Num_0; i++)
-			memcpy((uint8_t*)state.parts[i].part + 0x150, saved[i].data, sizeof(PartState));
+			memcpy((uint8_t*)state.parts[i].part + partStart, saved[i].data, sizeof(PartState));
 		info->WindSin_48 = windPhase;
 	}
 }
@@ -1888,7 +1899,7 @@ namespace HarpoonSprite
 		if (capture && created)
 		{
 			Sprite& spr = sprites[nextSprite++ % 20];
-			spr.pos = (float*)(created + 0x34);
+			spr.pos = &((cEspSprite*)created)->m_pos_34.x;
 			spr.offset[0] = spr.pos[0] - parent->m_pos_60.x;
 			spr.offset[1] = spr.pos[1] - parent->m_pos_60.y;
 
@@ -1907,7 +1918,7 @@ static int __cdecl HarpoonCrosshair_hook(int a1, int a2, const float* a3, int a4
 	static float elapsed = 0.0f;
 	static uint32_t lastFrame = 0;
 
-	const uint32_t frame = *(uint32_t*)((uint8_t*)GlobalPtr() + 0x530C);
+	const uint32_t frame = GlobalPtr()->frameCounter_530C;
 	elapsed += GlobalPtr()->deltaTime_70;
 	const bool started = frame - lastFrame > 1;
 	if (started || !re4t::cfg->bFixTurningSpeed)
@@ -1951,16 +1962,16 @@ static int(__cdecl* LaserDot_orig)(int, int, int, uint8_t**, int);
 static float* LaserDotEndPoint;
 static int __cdecl LaserDot_hook(int a1, int a2, int a3, uint8_t** out, int a5)
 {
-	static uint8_t* prev = nullptr;
+	static cEspSprite* prev = nullptr;
 	static float prevPos[3];
 	static uint32_t lastFrame = 0;
 
-	const uint32_t frame = *(uint32_t*)((uint8_t*)GlobalPtr() + 0x530C);
+	const uint32_t frame = GlobalPtr()->frameCounter_530C;
 	// The slot may have been reused if the position differs from what the game put there
-	if (prev && frame - lastFrame <= 1 && memcmp(prev + 0x34, prevPos, sizeof(prevPos)) == 0)
+	if (prev && frame - lastFrame <= 1 && memcmp(&prev->m_pos_34, prevPos, sizeof(prevPos)) == 0)
 	{
-		*(float*)(prev + 0x74) = 0.0f; // width
-		*(float*)(prev + 0x78) = 0.0f; // height
+		prev->m_width_74 = 0.0f;
+		prev->m_height_78 = 0.0f;
 	}
 	prev = nullptr;
 	lastFrame = frame;
@@ -1968,7 +1979,7 @@ static int __cdecl LaserDot_hook(int a1, int a2, int a3, uint8_t** out, int a5)
 	const int ret = LaserDot_orig(a1, a2, a3, out, a5);
 	if (ret == 1 && re4t::cfg->bFixTurningSpeed && GlobalPtr()->deltaTime_70 < 1.0f)
 	{
-		prev = *out;
+		prev = (cEspSprite*)*out;
 		memcpy(prevPos, LaserDotEndPoint, sizeof(prevPos)); // copied into the sprite's position after this call
 	}
 	return ret;
@@ -2089,10 +2100,10 @@ static void DoorSpeedFix()
 
 	nEase += DoorHookAll<DoorEase>("DC 0D 08 E8 B0 00", 6, lo, hi);
 
-	nTimer += DoorHookAll<DoorTimerInit<0x40C, 20>>("C7 86 0C 04 00 00 14 00 00 00", 10, lo, hi);
-	nTimer += DoorHookAll<DoorTimerInit<0x40C, 7>>("C7 86 0C 04 00 00 07 00 00 00", 10, lo, hi);
-	nTimer += DoorHookAll<DoorTimerInit<0x40C, 2>>("C7 86 0C 04 00 00 02 00 00 00", 10, lo, hi);
-	nTimer += DoorHookAll<DoorTimerInit<0x410, 1>>("C7 86 10 04 00 00 01 00 00 00", 10, lo, hi);
+	nTimer += DoorHookAll<DoorTimerInit<&cEmDoor::timer_40C, 20>>("C7 86 0C 04 00 00 14 00 00 00", 10, lo, hi);
+	nTimer += DoorHookAll<DoorTimerInit<&cEmDoor::timer_40C, 7>>("C7 86 0C 04 00 00 07 00 00 00", 10, lo, hi);
+	nTimer += DoorHookAll<DoorTimerInit<&cEmDoor::timer_40C, 2>>("C7 86 0C 04 00 00 02 00 00 00", 10, lo, hi);
+	nTimer += DoorHookAll<DoorTimerInit<&cEmDoor::timer_410, 1>>("C7 86 10 04 00 00 01 00 00 00", 10, lo, hi);
 	nTimer += DoorHookAll<DoorPushCancelWindow>("C7 87 28 04 00 00 2D 00 00 00", 10, lo, hi);
 
 	spd::log()->info("{} -> door speed fix applied ({} swing steps, {} eases, {} timers)", __FUNCTION__, nStep, nEase, nTimer);
@@ -2103,7 +2114,7 @@ static void DoorSpeedFix()
 // several ticks in a row, so the same sound (same bank and cue) is queued again on the next 1-3 ticks. Drop a request
 // only if the same sound from the same emitter (see below) was played less than one animation frame (fps/30 ticks) ago on an EARLIER tick.
 // Different sounds, and the same sound queued several times on the same tick, always play.
-static void(__cdecl* SeConsume_orig)(uint8_t* entry) = nullptr;
+static void(__cdecl* SeConsume_orig)(SE_REQUEST* entry) = nullptr;
 
 // Recently played requests, as a hash of the whole 0x2C byte queue entry, and which tick they played on
 struct SeConsumeRecord
@@ -2116,14 +2127,14 @@ static SeConsumeRecord s_seConsumeRing[256];
 static uint32_t s_seConsumeRingPos = 0;
 
 // Trace only (VerboseLog): logs every sound request as it is played, with the sound ids, to see what repeats per tick.
-static void __cdecl SeConsume_Hook(uint8_t* entry)
+static void __cdecl SeConsume_Hook(SE_REQUEST* entry)
 {
 	static int s_logged = 0;
 	if (re4t::cfg->bVerboseLog && entry && s_logged < 6000)
 	{
 		s_logged++;
 		spd::log()->info("[SePlayed] frame {} bank {} cue {:#x} emitter {:#010x} param {:#x}", (uint32_t)GlobalPtr()->frameCounter_530C,
-			*(uint16_t*)(entry + 8), *(uint16_t*)(entry + 0xA), *(uint32_t*)(entry + 16), *(uint32_t*)(entry + 12));
+			entry->bank_8, entry->cue_A, entry->emitter_10, entry->param_C);
 	}
 	SeConsume_orig(entry);
 }
@@ -2262,6 +2273,16 @@ static EmSlopePending& EmSlopePendingFor(void* em)
 }
 
 
+// Ranges the slope routine moves or smooths
+static const size_t kSlopeRadiiStart = offsetof(cModel, atari_2B4) + offsetof(cAtariInfo, m_radius_C);
+static const size_t kSlopeRadiiSize = offsetof(cAtariInfo, m_hokan_24) - offsetof(cAtariInfo, m_radius_C);
+static const size_t kSlopeSpdOff = offsetof(cEm10, Slope_spd_754);
+static const size_t kSlopeTimersOff = offsetof(cEm10, Slope_timer_798);
+static const size_t kSlopeTimersSize = offsetof(cEm10, Atk_wait_7A8) - offsetof(cEm10, Slope_timer_798);
+static_assert(offsetof(cModel, atari_2B4) + offsetof(cAtariInfo, m_radius_C) == 0x2C0, "slope radii");
+static_assert(offsetof(cAtariInfo, m_hokan_24) - offsetof(cAtariInfo, m_radius_C) == 0x18, "slope radii size");
+static_assert(offsetof(cEm10, Slope_spd_754) == 0x754 && offsetof(cEm10, Slope_timer_798) == 0x798 && offsetof(cEm10, Atk_wait_7A8) == 0x7A8, "slope fields");
+
 static void __fastcall EmSlopeMove_Hook(void* thisPtr, void* edx)
 {
 	if (!re4t::cfg->bFixEnemyPhysicsAtHigherFPS)
@@ -2276,23 +2297,23 @@ static void __fastcall EmSlopeMove_Hook(void* thisPtr, void* edx)
 		// angle every tick, so skipping the call makes the pose (joints, limbs) pop between tilted and not tilted every few ticks.
 		// Run it anyway so the tilt is applied every tick, then put back everything it moves or smooths (position, slide values, timer).
 		uint8_t* b = (uint8_t*)thisPtr;
-		uint8_t pos[12], slide[24], smooth754[4], timer[16];
-		memcpy(pos, b + 0x94, sizeof(pos));
-		memcpy(slide, b + 0x2c0, sizeof(slide));
-		memcpy(smooth754, b + 0x754, sizeof(smooth754));
-		memcpy(timer, b + 0x798, sizeof(timer));
+		uint8_t pos[sizeof(Vec)], slide[kSlopeRadiiSize], smooth754[sizeof(float)], timer[kSlopeTimersSize];
+		memcpy(pos, b + offsetof(cCoord, pos_94), sizeof(pos));
+		memcpy(slide, b + kSlopeRadiiStart, sizeof(slide));
+		memcpy(smooth754, b + kSlopeSpdOff, sizeof(smooth754));
+		memcpy(timer, b + kSlopeTimersOff, sizeof(timer));
 		EmSlopeMove_orig(thisPtr, edx);
-		memcpy(b + 0x94, pos, sizeof(pos));
-		memcpy(b + 0x2c0, slide, sizeof(slide));
+		memcpy(b + offsetof(cCoord, pos_94), pos, sizeof(pos));
+		memcpy(b + kSlopeRadiiStart, slide, sizeof(slide));
 		// +0x468 (the slope tilt smoothing) is left running every tick like the game does: it ramps for a few ticks and is pulled back
 		// on the 30 FPS step, and the limbs follow that ramp smoothly. Holding it constant makes the legs jitter.
-		memcpy(b + 0x754, smooth754, sizeof(smooth754));
-		memcpy(b + 0x798, timer, sizeof(timer));
+		memcpy(b + kSlopeSpdOff, smooth754, sizeof(smooth754));
+		memcpy(b + kSlopeTimersOff, timer, sizeof(timer));
 
 		EmSlopePending& pend = EmSlopePendingFor(thisPtr);
 		if (pend.em == thisPtr && pend.left > 0)
 		{
-			float* p = (float*)(b + 0x94);
+			float* p = &((cCoord*)thisPtr)->pos_94.x;
 			p[0] += pend.d[0]; p[1] += pend.d[1]; p[2] += pend.d[2];
 			pend.left--;
 		}
@@ -2305,14 +2326,14 @@ static void __fastcall EmSlopeMove_Hook(void* thisPtr, void* edx)
 	if (interval > 1)
 		GlobalPtr()->deltaTime_70 = savedDelta * interval;
 	float p0[3];
-	memcpy(p0, (uint8_t*)thisPtr + 0x94, sizeof(p0));
+	memcpy(p0, &((cCoord*)thisPtr)->pos_94, sizeof(p0));
 	EmSlopeMove_orig(thisPtr, edx);
 	GlobalPtr()->deltaTime_70 = savedDelta;
 
 	if (interval > 1)
 	{
 		// keep only the first part of the step now, the rest follows on the next ticks
-		float* p = (float*)((uint8_t*)thisPtr + 0x94);
+		float* p = &((cCoord*)thisPtr)->pos_94.x;
 		EmSlopePending& pend = EmSlopePendingFor(thisPtr);
 		pend.em = thisPtr;
 		pend.left = interval - 1;

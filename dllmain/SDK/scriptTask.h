@@ -1,4 +1,5 @@
 #pragma once
+#include <cstddef>
 #include "basic_types.h"
 
 // Address legend for the hex numbers in these comments. Addresses are written as bio4.exe+0x<offset>, the offset from the image base (the Steam 2007 / Ultimate HD exe
@@ -68,3 +69,32 @@ typedef class cModel*(__cdecl* SceneObjLookupFn)(int sceneObjId);
 // Ashley's side of hiding (estimate): cSubChar routine bio4.exe+0x359470, switch on +0xFE (jump table bio4.exe+0x359D58), sets STA_ASHLEY_HIDE
 // (flags_STATUS_0_501C 0x800) at bio4.exe+0x359A76. State 0xB lines her up to climb in (timer +0x570, per-tick sideways distance +0x564),
 // states 0xE/0xF climb out (timer +0x56C, moves 200 / (+0x294 - 3) forward per tick). Both steps are tick-bound, see AshleyHideMoveFix.
+
+// Scene trigger area, only the fields known from the hiding place type (full size unknown)
+struct SCE_AT_HIDE
+{
+	uint8_t emunk_0[0x35];
+	uint8_t type_35; // 0x12 = HIDE
+	uint8_t emunk_36[0x8C - 0x36];
+	void(__cdecl* taskEntry_8C)(int close); // started with 0 (open) or 1 (close)
+};
+static_assert(offsetof(SCE_AT_HIDE, type_35) == 0x35, "SCE_AT_HIDE");
+static_assert(offsetof(SCE_AT_HIDE, taskEntry_8C) == 0x8C, "SCE_AT_HIDE");
+
+// Record returned by the room flag block lookup (bio4.exe+0xADB7), full size unknown
+struct ROOM_FLAG_RECORD
+{
+	uint32_t emunk_0;
+	uint32_t flags_4; // per room script flags, e.g. 0x4000000 = "lid already triggered"
+};
+
+// State block of the insignia puzzle in the Village Chief's house (orb and sliding door), full size unknown
+struct INSIGNIA_PUZZLE_STATE
+{
+	uint8_t emunk_0;
+	uint8_t state_1; // 1 = the door is sliding
+	uint8_t emunk_2[0x10 - 0x2];
+	int32_t slideTicks_10;
+};
+static_assert(offsetof(INSIGNIA_PUZZLE_STATE, state_1) == 0x1, "INSIGNIA_PUZZLE_STATE");
+static_assert(offsetof(INSIGNIA_PUZZLE_STATE, slideTicks_10) == 0x10, "INSIGNIA_PUZZLE_STATE");

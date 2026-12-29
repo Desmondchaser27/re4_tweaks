@@ -38,3 +38,15 @@ struct cEspEntry
 	uint8_t pad_98[0x38];
 };
 assert_size(cEspEntry, 0xD0);
+
+// Drawn sprite object, allocated for an emitter (see above). Used by the harpoon crosshair and the laser sight dot.
+struct cEspSprite
+{
+	uint8_t emunk_0[0x34];
+	Vec m_pos_34; // screen position for the crosshair, world position for the laser dot
+	uint8_t emunk_40[0x74 - 0x40];
+	float m_width_74;
+	float m_height_78;
+	uint8_t emunk_7C[0x168 - 0x7C];
+};
+assert_size(cEspSprite, 0x168);

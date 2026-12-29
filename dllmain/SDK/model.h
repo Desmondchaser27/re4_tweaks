@@ -98,6 +98,7 @@ public:
 			Vec cloth_pin_pos_18C; // position the part is reset to when cloth_pinned_199 bit 0 is set (estimate)
 			uint8_t cloth_moved_198; // cleared for every part at the start of each tick; bit 0 set -> gravity is scaled by the float constant 2.0 (read-only data at bio4.exe+0x70E808) (estimate)
 			uint8_t cloth_pinned_199; // bit 0: part is pinned/fixed to cloth_pin_pos_18C and skips the simulation (estimate)
+			uint8_t cloth_unk_19A[2];
 		};
 	};
 	uint32_t flag_1C0;
