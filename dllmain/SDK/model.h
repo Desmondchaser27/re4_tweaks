@@ -255,6 +255,9 @@ struct MOTION_INFO
   //   0x0400  also the airborne window of the gap jump (r_no_1 0x44): the handler turns collision off while it is set
   //   0x4000  while r_no_0 is 0x01 and r_no_1 is 0x43 (jump down): the landing check is skipped while set
   //   0x8000  pose flag, see above. If an enemy flickers or snaps, check that nothing has cleared or changed this or a similar bit.
+  // Many bits of this byte also trigger sounds: `test byte ptr [reg+0x28B], bit` / `jz` around a call to the sound queue
+  // (bio4.exe+0xADD0, thunk). 80 such checks were found at runtime. They run on every tick the bit is set, so
+  // EventSoundRepeatFix reports the bit as clear to them on repeat ticks instead of clearing it in Seq_old_B0.
   int32_t Seq_AC;
   int32_t Seq_old_B0;
   int32_t Seq_old2_B4;
