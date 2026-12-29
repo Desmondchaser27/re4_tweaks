@@ -2,6 +2,9 @@
 #include "basic_types.h"
 
 // Effect ("Esp") pool. Class and field names are estimates.
+// Some effects only emit: the Del Lago crosshair entry emits five sprite objects (circle and 4 bars at +-15)
+// on its 30FPS update, through bio4.exe+0x20B243 (emit) and bio4.exe+0x202FD4 (sprite allocation).
+// Sprite objects are 0x168 bytes with their position at +0x34; move those to move what is drawn.
 // Pool: entry pointer at bio4.exe+0x854A50, entry count at bio4.exe+0x854A54, stride 0xD0.
 // Spawn: bio4.exe+0x216170 (wrapper function) -> bio4.exe+0x215B90 (fills the entry, keeps its pointer at [ebp+0x18]).
 // Slot allocators: bio4.exe+0x207E90 (searches from the first entry), bio4.exe+0x207D90 (from the last),
@@ -9,7 +12,7 @@
 struct cEspEntry
 {
 	uint16_t m_field_0;
-	uint8_t m_id_2; // effect id (0x35 = Del Lago harpoon crosshair)
+	uint8_t m_id_2; // effect id (0x35 = Del Lago harpoon crosshair, also water effects in that fight)
 	uint8_t m_field_3;
 	uint32_t m_field_4;
 	uint32_t m_field_8;
@@ -27,7 +30,7 @@ struct cEspEntry
 	uint16_t m_field_28; // spawn argument, or template +0xA when it's -1
 	uint8_t pad_2A[2];
 	uint32_t m_Random_2C;
-	Mtx m_mat_30; // translation follows m_pos_60, but only on the 30 Hz step
+	Mtx m_mat_30; // translation follows m_pos_60, only on the 30 Hz step; not what is drawn for emitters
 	Vec m_pos_60; // screen coordinates for the crosshair
 	Vec m_vec_6C;
 	uint8_t m_SpawnData_78[0x1C];
