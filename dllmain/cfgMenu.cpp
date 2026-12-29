@@ -1302,7 +1302,7 @@ void cfgMenuRender()
 						ImGui_ItemSeparator();
 
 						ImGui::Dummy(ImVec2(10, 10 * esHook._cur_monitor_dpi));
-						ImGui::TextWrapped("Fixes cloth and hair such as Leon's jacket swinging too far and staying stretched at 60/120FPS.");
+						ImGui::TextWrapped("Fixes cloth and hair such as Leon's jacket or the merchant's coat swinging too far and staying stretched at 60/120FPS.");
 					}
 
 					// FixCompartmentsOpeningSpeed

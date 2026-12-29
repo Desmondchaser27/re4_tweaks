@@ -1287,6 +1287,112 @@ static void __cdecl ClothWindAdd_Hook(float* dst, float* vec, float* src)
 	ClothVecAdd_orig(dst, vec, src);
 }
 
+// Merchant's coat (27 parts, run once per tick by bio4.exe 0x5B0E30). Scaling the single terms did not give the 30 FPS look (light damping,
+// strong pulls between neighbouring parts and cone limits all act once per tick), so his coat is simulated in 30 FPS steps with the original math.
+// Every tick runs one full step from the last kept state, so the coat follows his current pose; the result is only kept once per 30 FPS frame.
+// The drawn pose blends each part's hang direction from the last kept state to that step, so it moves every tick.
+typedef void(__cdecl* ClothVecSub_t)(float*, float*, float*);
+static ClothVecSub_t ClothVecSub_orig = nullptr;
+
+struct CoatPose
+{
+	const float* pos; // part's position (part + 0x15C), identifies the part
+	float keptDir[3]; // direction from the anchor in the last kept state
+	float shownPos[3]; // position as drawn this tick
+};
+static CoatPose coatPose[64];
+static int coatIndex = -1; // part being posed; -1 when the merchant's coat isn't the cloth running
+static float coatBlend = 1.0f;
+static bool coatKeep = true;
+
+// the pose step of bio4.exe 0x677FE0: out = pos - anchor, the direction each part's matrix is turned to
+static void __cdecl CoatPoseDir_Hook(float* pos, float* anchor, float* out)
+{
+	if (coatIndex < 0 || coatIndex >= 64)
+	{
+		ClothVecSub_orig(pos, anchor, out);
+		return;
+	}
+	CoatPose& pose = coatPose[coatIndex];
+
+	// a child hangs off its parent's position: move its anchor to where the parent is drawn (parents come first in the list)
+	int parent = -1;
+	for (int i = 0; i < coatIndex && parent < 0; i++)
+	{
+		if (memcmp(coatPose[i].pos, anchor, sizeof(float[3])) == 0)
+			parent = i;
+	}
+	ClothVecSub_orig(pos, anchor, out); // direction from the simulated anchor
+	if (parent >= 0)
+		memcpy(anchor, coatPose[parent].shownPos, sizeof(float[3]));
+
+	const bool known = pose.pos == pos;
+	float dir[3];
+	for (int i = 0; i < 3; i++)
+		dir[i] = known ? pose.keptDir[i] + (out[i] - pose.keptDir[i]) * coatBlend : out[i];
+	const float length = sqrtf(out[0] * out[0] + out[1] * out[1] + out[2] * out[2]);
+	const float blended = sqrtf(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
+	if (blended > 0.0f)
+	{
+		for (int i = 0; i < 3; i++)
+			dir[i] *= length / blended;
+	}
+	if (coatKeep || !known)
+		memcpy(pose.keptDir, out, sizeof(pose.keptDir));
+	pose.pos = pos;
+	for (int i = 0; i < 3; i++)
+	{
+		pose.shownPos[i] = anchor[i] + dir[i];
+		out[i] = dir[i];
+	}
+	coatIndex++;
+}
+
+typedef void(__cdecl* ClothMove_t)(cModel*, CLOTH_INFO*, int, int);
+static ClothMove_t MerchantCoatMove_orig = nullptr;
+
+static void __cdecl MerchantCoatMove_Hook(cModel* em, CLOTH_INFO* info, int a3, int a4)
+{
+	const float dt = GlobalPtr()->deltaTime_70;
+	if (!re4t::cfg->bFixClothPhysics || !(dt > 0.0f) || dt >= 1.0f)
+	{
+		MerchantCoatMove_orig(em, info, a3, a4);
+		return;
+	}
+
+	static float elapsed = 1.0f;
+	elapsed += dt;
+	const bool keep = elapsed >= 0.999f;
+	if (keep)
+		elapsed = fmodf(elapsed, 1.0f) >= 0.999f ? 0.0f : fmodf(elapsed, 1.0f);
+
+	// cloth state of each part: velocity, position, old position, limits and collision flags
+	struct PartState { uint8_t data[0x19C - 0x150]; };
+	static PartState saved[128];
+	int count = 0;
+	if (!keep)
+	{
+		for (cParts* part = em->childParts_F4; part && count < 128; part = part->nextParts_F4)
+			memcpy(saved[count++].data, (uint8_t*)part + 0x150, sizeof(PartState));
+	}
+
+	coatKeep = keep;
+	coatBlend = keep ? 1.0f : elapsed;
+	coatIndex = 0;
+
+	GlobalPtr()->deltaTime_70 = 1.0f;
+	MerchantCoatMove_orig(em, info, a3, a4);
+	coatIndex = -1;
+	GlobalPtr()->deltaTime_70 = dt;
+
+	if (!keep)
+	{
+		int i = 0;
+		for (cParts* part = em->childParts_F4; part && i < count; part = part->nextParts_F4)
+			memcpy((uint8_t*)part + 0x150, saved[i++].data, sizeof(PartState));
+	}
+}
+
 static void ClothPhysicsFix()
 {
 	int gravity = 0, wind = 0, damping = 0;
@@ -1333,7 +1439,24 @@ static void ClothPhysicsFix()
 		}
 	}
 
-	spd::log()->info("{} -> {} gravity, {} wind and {} damping site(s) patched", __FUNCTION__, gravity, wind, damping);
+	// merchant's coat: the call to the motion routine in his cloth update
+	int merchant = 0;
+	const uint32_t coatCall = 0x5B0E40;
+	if (*(const uint8_t*)coatCall == 0xE8)
+	{
+		MerchantCoatMove_orig = (ClothMove_t)(coatCall + 5 + *(const int32_t*)(coatCall + 1));
+		injector::MakeCALL(coatCall, MerchantCoatMove_Hook, true);
+		merchant = 1;
+	}
+	const uint32_t poseCall = 0x679385;
+	if (merchant && *(const uint8_t*)poseCall == 0xE8)
+	{
+		ClothVecSub_orig = (ClothVecSub_t)(poseCall + 5 + *(const int32_t*)(poseCall + 1));
+		injector::MakeCALL(poseCall, CoatPoseDir_Hook, true);
+		merchant = 2;
+	}
+
+	spd::log()->info("{} -> {} gravity, {} wind, {} damping and {} merchant coat site(s) patched", __FUNCTION__, gravity, wind, damping, merchant);
 }
 
 // Del Lago harpoon aim: while the spear is out the stick values arrive multiplied by deltaTime.
