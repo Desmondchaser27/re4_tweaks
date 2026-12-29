@@ -363,3 +363,9 @@ See dllmain/SDK/emRack.h. 0x5D4120 (hit shake) is timed by dt but re-rolls its j
 | 0x898660 | R201 room setup | from room table 0xC0F8E0 (stage 2, +4 of entry 1); tables are filled at run time by code around 0x8AAA70 | likely |
 | 0x896920 | R201 gate (object 0x53) rise/fall | already dt-scaled | likely |
 | 0x6BF540 / 0x6BEE90 | generic falling object animation / its registration | dt-scaled | likely |
+
+## Light flicker (torches), 2026-12-29
+- Per-light move: 0x650210 calls table [LightMgr+0x18][Id_E] (functions listed at 0xC05888). certain
+- 0x651290 (Id 1): random colour jitter, amplitude +0x7C, new value every tick. certain (static)
+- 0x651700 (Id 5) and 0x6F6EB0 (effect): 0x70DFF0 reads next byte of a flicker table every tick. certain (static)
+- Fix: LightFlickerFix() in FrameRateFixes.cpp (branch 120hz-light-flicker). User-verified in game in R201 (F10 capture: same flicker rate and period at 120 and 30).

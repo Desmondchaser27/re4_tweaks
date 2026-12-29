@@ -70,6 +70,20 @@ struct cLightEnv
 };
 assert_size(cLightEnv, 0x104);
 
+// Byte table player used for flickering brightness, one value per call. Values above 0xC8 end or loop the table, 0xFF ends it.
+// Step: bio4.exe+0x30DFF0 (function), init: bio4.exe+0x30DFD0 (function). Names are estimates.
+// Used at cLight+0x78 by light move Id 5.
+struct cFlickerSeq
+{
+	uint8_t* start_0;
+	uint8_t* cursor_4;
+	uint8_t flags_8; // bit 0 = don't loop, bit 1 = invert (0xC8 - value)
+};
+assert_size(cFlickerSeq, 0xC);
+
+// Lights run a per-tick function picked by cLight::Id_E from the table at cLightMgr+0x18 (bio4.exe+0x806888 holds the functions):
+// 1 = random colour jitter (amplitude: signed byte at +0x7C), 2 = sine pulse, 5 = flicker table, 6 = fade ramp, 7 = rotation.
+// Caller: bio4.exe+0x250210 (function).
 class cLight : public cUnit
 {
 public:
