@@ -2150,6 +2150,32 @@ static bool IsDoorCode(uintptr_t addr)
 	return addr >= 0x5C0000 && addr < 0x5D0000;
 }
 
+// Some callers of the two turn helpers already multiply their step by deltaTime (Ashley's follow turns among them), so scaling it again
+// made them turn 4x too slowly at 120 FPS. Look for that multiply in the 0x40 bytes before the call:
+// "fld [reg+70h]" then fmul by memory, or "fmul [reg+70h]". If yaw (+0xA4) is stored after it, the multiply was for the yaw, not the step.
+static bool IsStepAlreadyScaled(uintptr_t retAddr)
+{
+	const uint8_t* const end = (const uint8_t*)retAddr - 5; // the call instruction
+	for (const uint8_t* p = end - 0x40; p + 3 <= end; p++)
+	{
+		bool scaled = p[0] == 0xD8 && p[1] >= 0x48 && p[1] <= 0x4F && p[1] != 0x4C && p[1] != 0x4D && p[2] == 0x70;
+		if (!scaled && p[0] == 0xD9 && p[1] >= 0x40 && p[1] <= 0x47 && p[1] != 0x44 && p[1] != 0x45 && p[2] == 0x70)
+		{
+			for (const uint8_t* m = p + 3; m <= p + 11 && m + 2 <= end; m++)
+				scaled |= (m[0] == 0xD8 || m[0] == 0xDC) && (m[1] == 0x0D || m[1] == 0x4D);
+		}
+		if (!scaled)
+			continue;
+
+		bool storesYaw = false;
+		for (const uint8_t* m = p; m + 6 <= end; m++)
+			storesYaw |= m[0] == 0xD9 && m[1] >= 0x90 && m[1] <= 0x9F && *(const uint32_t*)(m + 2) == 0xA4;
+		if (!storesYaw)
+			return true;
+	}
+	return false;
+}
+
 // Shared "turn towards a target" helper (0x6CF8C0, cdecl: from position, to position, current yaw, maximum step; returns the yaw change
 // limited to +-maximum step). Enemies and NPCs call it once per tick with a fixed maximum step (pi/32 and others), so they turned
 // 2x/4x faster at 60/120 FPS. Scale the step by deltaTime. A limit of pi or more means "no limit" (the caller wants the angle), keep those.
@@ -2158,7 +2184,7 @@ static float(__cdecl* TurnStep_orig)(float*, float*, float, float) = nullptr;
 static float __cdecl TurnStep_Hook(float* from, float* to, float yaw, float maxStep)
 {
 	const float dt = GlobalPtr()->deltaTime_70;
-	if (re4t::cfg->bFixEnemyBehaviorAtHigherFPS && dt > 0.0f && dt < 1.0f && maxStep > 0.0f && maxStep < 3.0f && !IsDoorCode((uintptr_t)_ReturnAddress()))
+	if (re4t::cfg->bFixEnemyBehaviorAtHigherFPS && dt > 0.0f && dt < 1.0f && maxStep > 0.0f && maxStep < 3.0f && !IsDoorCode((uintptr_t)_ReturnAddress()) && !IsStepAlreadyScaled((uintptr_t)_ReturnAddress()))
 		maxStep *= dt;
 	return TurnStep_orig(from, to, yaw, maxStep);
 }
@@ -2199,7 +2225,7 @@ static float __cdecl AngleApproach_Hook(float from, float to, float maxStep)
 	const uintptr_t caller = (uintptr_t)_ReturnAddress();
 	const float result = AngleApproach_orig(from, to, maxStep);
 	const float dt = GlobalPtr()->deltaTime_70;
-	if (re4t::cfg->bFixEnemyBehaviorAtHigherFPS && dt > 0.0f && dt < 1.0f && maxStep > 0.0f && maxStep < 3.0f && !IsDoorCode(caller))
+	if (re4t::cfg->bFixEnemyBehaviorAtHigherFPS && dt > 0.0f && dt < 1.0f && maxStep > 0.0f && maxStep < 3.0f && !IsDoorCode(caller) && !IsStepAlreadyScaled(caller))
 		return result * dt;
 	return result;
 }

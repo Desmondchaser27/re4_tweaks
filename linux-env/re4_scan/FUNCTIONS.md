@@ -16,6 +16,7 @@ region that forwards to the real function; callers call the thunk.
 | 0x409421 (thunk) | vector helper (cross product or normalise) | prepares the axis vector for the above | guess | called just before the axis-angle helper with (a, b, out) |
 | 0x40F3C6 -> 0x6CF8C0 | `AngleStepToward(from*, to*, curYaw, maxStep)` | returns the yaw change toward a target, clamped | certain | decoded in full; 715 callers; scaled by TurnStepFix |
 | 0x408878 -> 0x6CF990 | `AngleApproach(from, to, maxStep)` | wrapped difference clamped to +/-maxStep | certain | decoded in full; 173 callers; scaled by AngleApproachFix |
+| (59 call sites) | turn-helper callers that pass a deltaTime-scaled step | must not be scaled again by TurnStepFix / AngleApproachFix (`IsStepAlreadyScaled`) | certain (listing trace) | e.g. 0x7581B9, 0x75A25A, 0x75A3CC, 0x75A6C1, 0x75A730, 0x75F704, 0x75F764 in cSubChar/cPlAshley code |
 | 0x4058A3 -> 0x6CF6B0, 0x40175D -> 0x6CF750 | siblings of the turn helpers | similar yaw functions (the second returns the full difference) | guess | similar shape; not hooked |
 | 0x40C1A8 | angle wrap to (-pi, pi] | called after yaw updates | guess | used right after `ang += delta` in door and enemy code |
 
