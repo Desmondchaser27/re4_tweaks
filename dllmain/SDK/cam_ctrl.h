@@ -155,7 +155,9 @@ public:
   CAMERA* m_pExtraCamera_250;
   CameraInterpolation m_Inter_254;
   CameraQuasiFPS m_QuasiFPS_278;
-  uint8_t m_Free[640];
+  uint8_t m_Free_490[0x5B4 - 0x490]; // m_Free: per camera mode scratch area
+  float m_BinoZoom_5B4; // binocular zoom progress 0..1 while the binoculars are up, fov = 45 - 42 * this
+  uint8_t m_Free_5B8[0x710 - 0x5B8];
   cCamera* m_pProc_710;
   char areaNo_714;
   char areaSuffix_715;

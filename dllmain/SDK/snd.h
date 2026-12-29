@@ -81,6 +81,18 @@ struct SND_CTRL
 };
 assert_size(SND_CTRL, 0xB8);
 
+// One entry of the per tick sound request queue (64 entries), played and cleared by the consumer each tick. Field names are estimates.
+struct SE_REQUEST
+{
+	uint8_t emunk_0[8];
+	uint16_t bank_8;
+	uint16_t cue_A;
+	uint32_t param_C;
+	uint32_t emitter_10;
+	uint8_t emunk_14[0x2C - 0x14];
+};
+assert_size(SE_REQUEST, 0x2C);
+
 // SND_STR/SND_SEQ seem completely different in PS2, sadly
 struct SND_STR
 {

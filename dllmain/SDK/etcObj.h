@@ -48,3 +48,4 @@ public:
 	uint8_t emunk_355[3];
 	uint32_t zero_358; // ctor sets 0
 };
+assert_size(cEtcAnimProp, 0x35C);
