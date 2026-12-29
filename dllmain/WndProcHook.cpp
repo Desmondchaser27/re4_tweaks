@@ -286,7 +286,14 @@ BOOL __stdcall MoveWindow_Hook(HWND hWnd, int X, int Y, int nWidth, int nHeight,
 			WindowY = rect.top;
 	}
 
-	return MoveWindow(hWnd, WindowX, WindowY, nWidth, nHeight, bRepaint);
+	BOOL result = MoveWindow(hWnd, WindowX, WindowY, nWidth, nHeight, bRepaint);
+
+	// The game sizes the window while it still has a caption, and AdjustWindowRectEx_Hook only changes the style after that.
+	// Without SWP_FRAMECHANGED the old non-client area stays cached, leaving the borderless image inset below a missing title bar.
+	if (!isFullscreen)
+		SetWindowPos(hWnd, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+
+	return result;
 }
 
 void re4t::init::WndProcHook()
