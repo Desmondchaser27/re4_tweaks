@@ -600,14 +600,22 @@ static void SiteGuard_Install(const char* name, const char* pat, int callOffset)
 // of compares of the motion frame (+0x290) against two constants 0.6 apart, and guard the sound calls in the block they control.
 struct FrameCompare { uint8_t* start; uint8_t* block; uint8_t* skip; double limit; };
 
-// Decodes "fnstsw ax / test ah, mask / jcc", a few flag-neutral instructions after a compare
+// Decodes "fnstsw ax / test ah, mask / jcc", a few flag-neutral instructions after a compare. Some functions also branch on an
+// earlier integer compare between the fnstsw and the test (the ladder sounds do), so one jne is stepped over there.
 static bool ReadFrameCompareBranch(uint8_t* p, FrameCompare& cmp)
 {
 	for (int i = 0; i <= 8; i++, p++)
 	{
-		if (p[0] != 0xDF || p[1] != 0xE0 || p[2] != 0xF6 || p[3] != 0xC4)
+		if (p[0] != 0xDF || p[1] != 0xE0)
 			continue;
-		uint8_t* j = p + 5;
+		uint8_t* test = p + 2;
+		if (test[0] == 0x75)
+			test += 2;
+		else if (test[0] == 0x0F && test[1] == 0x85)
+			test += 6;
+		if (test[0] != 0xF6 || test[1] != 0xC4)
+			return false;
+		uint8_t* j = test + 3;
 		if (j[0] == 0x74 || j[0] == 0x75 || j[0] == 0x7A || j[0] == 0x7B)
 			cmp.block = j + 2, cmp.skip = cmp.block + (int8_t)j[1];
 		else if (j[0] == 0x0F && (j[1] == 0x84 || j[1] == 0x85 || j[1] == 0x8A || j[1] == 0x8B))
@@ -710,9 +718,6 @@ static void SoundRepeatGuards_Install()
 	SiteGuard_Install("locked door knock", "6A 01 E8 ? ? ? ? 83 C4 18 83 BE 34 08 00 00 00", 2);
 	// Bank 8 cue 0x86 (emitter on the object, +0x94), queued on 3 frames in a row at 120 FPS during the merchant cloak scene
 	SiteGuard_Install("bank 8 cue 0x86", "68 86 00 00 00 6A 08 E8 ? ? ? ?", 7);
-	// Ladder kick / fall sounds with two frame windows (bank 6, cues 0x42 and 0x43)
-	SiteGuard_Install("ladder 0x42", "6A 42 6A 06 E8 ? ? ? ?", 4);
-	SiteGuard_Install("ladder 0x43", "6A 43 6A 06 E8 ? ? ? ?", 4);
 }
 
 // Trace (VerboseLog): who queues sounds, with their bank and cue. Transparent: it saves all registers, logs, and jumps to the
