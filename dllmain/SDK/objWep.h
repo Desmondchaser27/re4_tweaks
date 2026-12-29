@@ -3,6 +3,8 @@
 #include "obj.h"
 #include "em.h"
 
+// Laser sight update/draw: bio4.exe+0x33DB70 (+0x35C = last laser end point; start/end globals bio4.exe+0x875F98 / +0x875FA8).
+// bio4.exe+0x33CB60 spawns the dot sprite on every call (position +0x34, size +0x74/+0x78), see LaserDotFix (confirmed in game at all frame rates).
 class cObjWep : public cObj
 {
 	enum class FLAG : uint8_t
