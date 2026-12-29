@@ -522,34 +522,26 @@ struct HitSoundOnce
 	}
 };
 
-// Same idea for sound calls that are found by their pushed arguments (bank + cue) instead of one known call site: the locked
-// door rattle and the ladder kick/fall sounds. Each call site gets its own once-per-animation-frame state, keyed by the
-// return address. Only call sites that call the sound queue function with exactly six arguments are touched.
-struct SiteGuardState { uintptr_t ret; uint32_t lastFrame; int lastCue; };
-static SiteGuardState s_siteGuards[64];
-static int s_siteGuardCount = 0;
+// Same idea for every other sound that is queued on each tick of a short stretch of an animation. A request is dropped when the
+// same call site already queued the same sound from the same emitter within the last 30 FPS frame.
+struct SiteGuardState { uintptr_t ret; uintptr_t emitter; uint32_t sound; uint32_t lastFrame; };
+static SiteGuardState s_siteGuards[1024];
 static SeQueueFn s_siteGuardOrig = nullptr;
 
-// Decides whether this request repeats the previous one from the same call site within the same animation frame
-static bool __cdecl SiteGuard_ShouldDrop(uintptr_t ret, int cue)
+static bool __cdecl SiteGuard_ShouldDrop(uintptr_t ret, int bank, int cue, uintptr_t emitter)
 {
 	if (!re4t::cfg->bFixSoundRepeat)
 		return false;
 
-	SiteGuardState* st = nullptr;
-	for (int i = 0; i < s_siteGuardCount; i++)
-		if (s_siteGuards[i].ret == ret) { st = &s_siteGuards[i]; break; }
-	if (!st)
-		return false;
-
 	const uint32_t frame = (uint32_t)GlobalPtr()->frameCounter_530C;
 	const uint32_t window = CurrentFrameRate() / 30;
-	const bool drop = window > 1 && st->lastCue == cue && frame > st->lastFrame && frame - st->lastFrame < window;
+	const uint32_t sound = (uint32_t(bank) << 16) | uint16_t(cue);
+	// A hash collision only replaces the older entry, so the worst case is one sound that isn't filtered
+	SiteGuardState& st = s_siteGuards[((ret >> 1) ^ (emitter >> 4) ^ (emitter >> 14)) & 1023];
+	const bool drop = window > 1 && st.ret == ret && st.emitter == emitter && st.sound == sound &&
+		frame > st.lastFrame && frame - st.lastFrame < window;
 	if (!drop)
-	{
-		st->lastFrame = frame;
-		st->lastCue = cue;
-	}
+		st = { ret, emitter, sound, frame };
 	return drop;
 }
 
@@ -562,12 +554,16 @@ static void __declspec(naked) SiteGuard_Stub()
 	{
 		pushad
 		pushfd
-		mov eax, [esp + 0x24]     // return address
-		mov ecx, [esp + 0x24 + 8] // second argument (the cue)
+		mov eax, [esp + 0x24]      // return address
+		mov ebx, [esp + 0x24 + 4]  // first argument (the bank)
+		mov ecx, [esp + 0x24 + 8]  // second argument (the cue)
+		mov edx, [esp + 0x24 + 12] // third argument (the emitter)
+		push edx
 		push ecx
+		push ebx
 		push eax
 		call SiteGuard_ShouldDrop
-		add esp, 8
+		add esp, 16
 		mov byte ptr[s_siteGuardDrop], al
 		popfd
 		popad
@@ -580,24 +576,126 @@ static void __declspec(naked) SiteGuard_Stub()
 	}
 }
 
+// Redirects a sound queue call to the guard. Calls that another fix has already redirected are left alone.
+static bool SiteGuard_Guard(uint8_t* call)
+{
+	if (!s_siteGuardOrig || *call != 0xE8 || (SeQueueFn)injector::GetBranchDestination(call).as_int() != s_siteGuardOrig)
+		return false;
+	injector::MakeCALL(call, SiteGuard_Stub, true);
+	return true;
+}
+
 static void SiteGuard_Install(const char* name, const char* pat, int callOffset)
 {
 	auto pattern = hook::pattern(pat);
 	int applied = 0;
 	pattern.for_each_result([&](hook::pattern_match match) {
-		uint8_t* call = match.get<uint8_t>(callOffset);
-		if (*call != 0xE8 || s_siteGuardCount >= 64)
-			return;
-		SeQueueFn dest = (SeQueueFn)injector::GetBranchDestination(call).as_int();
-		if (!s_siteGuardOrig)
-			s_siteGuardOrig = HitSoundOnce<0>::orig; // the queue function's thunk, found through the door kick call
-		if (!s_siteGuardOrig || dest != s_siteGuardOrig)
-			return;
-		s_siteGuards[s_siteGuardCount++] = { (uintptr_t)(call + 5), 0, -1 };
-		injector::MakeCALL(call, SiteGuard_Stub, true);
-		applied++;
+		applied += SiteGuard_Guard(match.get<uint8_t>(callOffset));
 	});
 	spd::log()->info("SiteGuard {} -> {} call site(s) guarded", name, applied);
+}
+
+// Most animation sounds are played by code of the form "if (motion frame is within 0.3 of N) play sound". At 30 FPS that is
+// true on one tick, at 60/120 FPS on up to 2/3 ticks, so the sound repeats. Rather than listing each sound, find every pair
+// of compares of the motion frame (+0x290) against two constants 0.6 apart, and guard the sound calls in the block they control.
+struct FrameCompare { uint8_t* start; uint8_t* block; uint8_t* skip; double limit; };
+
+// Decodes "fnstsw ax / test ah, mask / jcc", a few flag-neutral instructions after a compare. Some functions also branch on an
+// earlier integer compare between the fnstsw and the test (the ladder sounds do), so one jne is stepped over there.
+static bool ReadFrameCompareBranch(uint8_t* p, FrameCompare& cmp)
+{
+	for (int i = 0; i <= 8; i++, p++)
+	{
+		if (p[0] != 0xDF || p[1] != 0xE0)
+			continue;
+		uint8_t* test = p + 2;
+		if (test[0] == 0x75)
+			test += 2;
+		else if (test[0] == 0x0F && test[1] == 0x85)
+			test += 6;
+		if (test[0] != 0xF6 || test[1] != 0xC4)
+			return false;
+		uint8_t* j = test + 3;
+		if (j[0] == 0x74 || j[0] == 0x75 || j[0] == 0x7A || j[0] == 0x7B)
+			cmp.block = j + 2, cmp.skip = cmp.block + (int8_t)j[1];
+		else if (j[0] == 0x0F && (j[1] == 0x84 || j[1] == 0x85 || j[1] == 0x8A || j[1] == 0x8B))
+			cmp.block = j + 6, cmp.skip = cmp.block + *(int32_t*)(j + 2);
+		else
+			return false;
+		return true;
+	}
+	return false;
+}
+
+static void AnimFrameSoundFix()
+{
+	uint8_t* base = (uint8_t*)GetModuleHandle(nullptr);
+	const IMAGE_NT_HEADERS* nt = (IMAGE_NT_HEADERS*)(base + ((IMAGE_DOS_HEADER*)base)->e_lfanew);
+	const IMAGE_SECTION_HEADER* text = IMAGE_FIRST_SECTION(nt); // the code section comes first
+	uint8_t* begin = base + text->VirtualAddress;
+	uint8_t* end = begin + text->Misc.VirtualSize;
+	uint8_t* imageEnd = base + nt->OptionalHeader.SizeOfImage;
+
+	// Reads the constant operand of "fld/fcomp dword|qword ptr [address]"
+	auto readLimit = [&](const uint8_t* insn, double& limit) {
+		const uint8_t* address = *(uint8_t* const*)(insn + 2);
+		if (address < base || address > imageEnd - 8)
+			return false;
+		limit = (insn[0] == 0xDD || insn[0] == 0xDC) ? *(const double*)address : *(const float*)address;
+		return true;
+	};
+
+	std::vector<FrameCompare> compares;
+	for (uint8_t* p = begin + 32; p < end - 64; p++)
+	{
+		// ModRM with a 32 bit displacement from a plain register, displacement 0x290
+		if (*(uint32_t*)(p + 2) != 0x290 || (p[1] & 0xC0) != 0x80 || (p[1] & 7) == 4)
+			continue;
+		const uint8_t op = p[0], reg = (p[1] >> 3) & 7;
+		FrameCompare cmp;
+		if ((op == 0xD8 || op == 0xDC) && reg == 3) // fcomp [frame], the constant is loaded shortly before
+		{
+			for (int back = 6; back < 20; back++)
+			{
+				uint8_t* q = p - back;
+				if ((q[0] != 0xD9 && q[0] != 0xDD) || q[1] != 0x05)
+					continue;
+				cmp.start = q;
+				if (readLimit(q, cmp.limit) && ReadFrameCompareBranch(p + 6, cmp))
+					compares.push_back(cmp);
+				break;
+			}
+		}
+		else if ((op == 0xD9 || op == 0xDD) && reg == 0) // fld [frame], then fcomp constant
+		{
+			for (int fwd = 6; fwd < 20; fwd++)
+			{
+				uint8_t* q = p + fwd;
+				if ((q[0] != 0xD8 && q[0] != 0xDC) || q[1] != 0x1D)
+					continue;
+				cmp.start = p;
+				if (readLimit(q, cmp.limit) && ReadFrameCompareBranch(q + 6, cmp))
+					compares.push_back(cmp);
+				break;
+			}
+		}
+	}
+
+	int applied = 0;
+	for (size_t i = 0; i + 1 < compares.size(); i++)
+	{
+		const FrameCompare& first = compares[i];
+		const FrameCompare& second = compares[i + 1];
+		if (second.start < first.block || second.start > first.block + 12)
+			continue;
+		if (fabs(fabs(first.limit - second.limit) - 0.6) > 0.001)
+			continue;
+		if (second.skip <= second.block || second.skip > second.block + 0x800 || second.skip > end - 5)
+			continue;
+		for (uint8_t* call = second.block; call + 5 <= second.skip; call++)
+			applied += SiteGuard_Guard(call);
+	}
+	spd::log()->info("{} -> {} sound call(s) guarded", __FUNCTION__, applied);
 }
 
 static void HitSoundOnce_Install()
@@ -605,24 +703,21 @@ static void HitSoundOnce_Install()
 	HitSoundOnce<0>::Install("door kick", "E8 ? ? ? ? 83 C4 18 80 BF FF 00 00 00 00");
 	HitSoundOnce<1>::Install("player kick A", "E8 ? ? ? ? 83 C4 18 0F B6 C3 48");
 	HitSoundOnce<2>::Install("player kick B", "E8 ? ? ? ? D9 E8 83 C4 18 D8 9E 90");
+}
 
+// Must run after EventSoundRepeatFix, which looks for direct calls to the queue function
+static void SoundRepeatGuards_Install()
+{
+	s_siteGuardOrig = HitSoundOnce<0>::orig; // the queue function's thunk, found through the door kick call
+	AnimFrameSoundFix();
+
+	// The sites below don't use the frame check that AnimFrameSoundFix looks for
 	// Locked door rattle (bank 6, cue 0x5D), queued every tick of its animation window
 	SiteGuard_Install("locked door", "6A 5D 6A 06 E8 ? ? ? ? 83 C4 18 C7 86 FC 00 00 00 01 05 00 00", 4);
 	// The sound just before it in the same door routine (bank 1), also queued every tick
 	SiteGuard_Install("locked door knock", "6A 01 E8 ? ? ? ? 83 C4 18 83 BE 34 08 00 00 00", 2);
-	// Metal double doors: the door routine's bank 1 sound (kick), queued every tick
-	SiteGuard_Install("metal door", "6A 01 E8 ? ? ? ? 83 C4 18 8B 93 3C 08 00 00 C6 82 46 08 00 00 01", 2);
-	// Merchant cloak opening (bank 5, cue 5); this call passes more than six arguments
-	SiteGuard_Install("merchant cloak", "6A 05 6A 05 E8 ? ? ? ? 83 C4 40 6A 00 57 E8", 4);
 	// Bank 8 cue 0x86 (emitter on the object, +0x94), queued on 3 frames in a row at 120 FPS during the merchant cloak scene
 	SiteGuard_Install("bank 8 cue 0x86", "68 86 00 00 00 6A 08 E8 ? ? ? ?", 7);
-	// Door pushed open slowly (bank 1, cues 0x41/0x42 share this call), queued on consecutive frames at 120 FPS
-	SiteGuard_Install("door push open", "6A 01 E8 ? ? ? ? 89 86 40 08 00 00 83 C4 18 88 9E 46 08 00 00", 2);
-	// Ladder kick / fall sounds (bank 6, cues 0x40, 0x42, 0x43, 0x44)
-	SiteGuard_Install("ladder 0x40", "6A 40 6A 06 E8 ? ? ? ?", 4);
-	SiteGuard_Install("ladder 0x42", "6A 42 6A 06 E8 ? ? ? ?", 4);
-	SiteGuard_Install("ladder 0x43", "6A 43 6A 06 E8 ? ? ? ?", 4);
-	SiteGuard_Install("ladder 0x44", "6A 44 6A 06 E8 ? ? ? ?", 4);
 }
 
 // Trace (VerboseLog): who queues sounds, with their bank and cue. Transparent: it saves all registers, logs, and jumps to the
@@ -3559,6 +3654,7 @@ void re4t::init::FrameRateFixes()
 	AngleApproachFix();
 	HitSoundOnce_Install();
 	EventSoundRepeatFix((uintptr_t)HitSoundOnce<0>::orig);
+	SoundRepeatGuards_Install();
 	AnimEventRepeatFix(); // replaces the old SeConsume_Install() sound filter
 	StunKickEventFix<0x02>("F6 86 8B 02 00 00 02 74 0A 81 8E B0 04 00 00 00 00 00 40");
 	StunKickEventFix<0x04>("F6 86 8B 02 00 00 04 74 0A 81 8E B0 04 00 00 00 00 00 40");

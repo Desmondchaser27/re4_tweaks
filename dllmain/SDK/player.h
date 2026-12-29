@@ -35,6 +35,9 @@ extern cPlayer__subScrCheck_Fn cPlayer__subScrCheck;
 // - Gap jump (player action r_no_1 = 0x13, action table bio4.exe+0x8184B8 indexed by r_no_1): routine bio4.exe+0x3654F0. r_no_2: 0 start,
 //   1 airborne, 2 land (confirmed). m_Work0_408 is its timer (+= deltaTime_70); while 5 <= timer < 15, pos.y += m_JumpAdjY_7B4 * 0.1 on every
 //   tick, not scaled by frame time in the game (PlayerGapJumpFix). JumpFallInProgress_mb_808 is 1 while airborne (estimate).
+// - Ladder climbing: routine bio4.exe+0x364620 (thiscall-free, cPlayer* as its argument; switch on byte +0xFE; role confirmed by a live sound trace, name is an estimate).
+//   Sounds are queued while the motion frame (+0x290) is inside a narrow range, so on every tick of it: bank 6 cue 0x60/0x61 or bank 5 cue 2/3, then
+//   bank 1 cue 0x2A. 16 such pairs up to about bio4.exe+0x364DB0; guarded by AnimFrameSoundFix (FrameRateFixes.cpp).
 class cPlayer : public cEm
 {
 public:
