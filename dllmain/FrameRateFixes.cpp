@@ -6,6 +6,7 @@
 #include "dllmain.h"
 #include "Game.h"
 #include "Settings.h"
+#include "SDK/emRack.h"
 #include "SDK/esp.h"
 
 uint32_t ModelForceRenderAll_EndTick = 0;
