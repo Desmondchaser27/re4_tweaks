@@ -978,6 +978,54 @@ static void ThrownSpinFix()
 //     which makes the stored speed a per-tick step, so no other instruction has to change.
 static double s_rackFallAccel = 0.01;
 
+// The ladder up to the upper floor in the Bitores Mendez fight: Leon climbs it too far to his right, and the get-off animation
+// at the top carries him further right, so his arm grabs air. Not a frame rate bug (same path at 30 and 120 FPS). Shift him to
+// his left (-x, he faces -z here): partway while getting on, the rest while getting off. Both follow the motion frame, so the
+// shift is the same at every frame rate.
+void LadderNudge_Update()
+{
+	static float applied = 0.0f;
+	static bool active = false;
+
+	cPlayer* pl = PlayerPtr();
+	const uint8_t* b = (const uint8_t*)pl;
+	// routine 1.16 is ladder climbing; sub-states going up: 1 get on, 2 climb, 3 get off at the top
+	const uint8_t state = pl && b[0xFC] == 0 && b[0xFD] == 0x10 ? b[0xFE] : 0;
+	if (state < 1 || state > 3)
+	{
+		active = false;
+		return;
+	}
+
+	float* x = (float*)(b + 0x94);
+	if (!active)
+	{
+		const float z = *(const float*)(b + 0x9C);
+		const float height = *(const float*)(b + 0x448);
+		if (state != 1 || std::fabs(*x - 35682.0f) > 200.0f || std::fabs(z + 67716.0f) > 300.0f || std::fabs(height + 8000.0f) > 10.0f)
+			return;
+		active = true;
+		applied = 0.0f;
+	}
+
+	const float c_climbShift = 70.0f;
+	const float c_topShift = 130.0f; // total at the top
+	float t = *(const float*)(b + 0x290) / 20.0f;
+	t = t < 0.0f ? 0.0f : t > 1.0f ? 1.0f : t;
+
+	float target = c_climbShift;
+	if (state == 1)
+		target = c_climbShift * t;
+	else if (state == 3)
+		target = c_climbShift + (c_topShift - c_climbShift) * t;
+
+	if (target > applied)
+	{
+		*x -= target - applied;
+		applied = target;
+	}
+}
+
 void RackFix_Update()
 {
 	const float dt = GlobalPtr()->deltaTime_70;
