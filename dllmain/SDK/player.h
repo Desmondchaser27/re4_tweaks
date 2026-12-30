@@ -42,6 +42,12 @@ extern cPlayer__subScrCheck_Fn cPlayer__subScrCheck;
 //   going down starts at 0xA (estimate). +0x448 is the height (pos.y) the current section starts from. Position comes from the
 //   animation's root motion, so an added pos.x/z offset persists. The Bitores Mendez fight ladder (starts near 35682 / -8000 / -67716,
 //   facing -z) has Leon off to his right in every version; LadderNudge_Update (FrameRateFixes.cpp) shifts him.
+// - Ladder object: the routine does not read objLadder_66C; it climbs a sub-object of the global, GlobalPtr()->pOption_50 (global.h).
+//   Its six slots +0x9c, +0xa0, +0xa4, +0xa8, +0xac, +0xb0 each hold a value V; the climb point for a section is pOption_50 + V, passed as
+//   `this` to the per-section transform bio4.exe+0x25CD10 (reads this+0x1D8, calls bio4.exe+0x260F30). bio4.exe+0x25CD60 is the "section
+//   done?" bool; bio4.exe+0x363240 is the conditional footstep-sound gate. Slot by state (decompilation): 0 -> +0x9c, 1 -> +0xa0 then +0xa4
+//   (last), 2 -> +0xa4 (last), 0xA -> +0xa8, 0xB -> +0xac, 0xC -> +0xb0; i.e. [start-up, step-up, top, start-down, step-down, bottom].
+//   +0x448 runs the section height, +0x428 the remaining-sections counter.
 class cPlayer : public cEm
 {
 public:
