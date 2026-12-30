@@ -87,6 +87,17 @@ region that forwards to the real function; callers call the thunk.
 | 0x0105 | stage 1 room 0x05: the room above that ladder, entered at frame 114,769 in the clean 30 FPS run |
 | 0x0104, 0x0120 | stage 1 rooms 0x04 and 0x20, start rooms of the test save |
 
+## Ladder climb object (2026-12-30)
+The player-side climb routine (bio4.exe+0x364620, see player.h) does not read the player's `objLadder_66C`; it climbs a sub-object of the global manager. GlobalPtr (0xC05F3C) `+0x50` (`pOption_50`, global.h) is a pointer to that object; each slot holds a value V whose resolved point (`pOption_50 + V`) is the `this` for the per-section transform.
+| address | estimated name | what it does | conf. |
+|---|---|---|---|
+| GlobalPtr()+0x50 (pOption_50) | object-point manager | the object the ladder routine climbs; six slots +0x9c..+0xb0 | likely |
+| pOption_50 + 0x9c/0xa0/0xa4/0xa8/0xac/0xb0 | six climb points | slot V -> point pOption_50+V, `this` for 0x65CD10; state 0->+0x9c, 1->+0xa0 then +0xa4, 2->+0xa4, 0xA->+0xa8, 0xB->+0xac, 0xC->+0xb0 | confirmed (decompilation) |
+| 0x65CD10 | transform player to a section point | `this` = climb point; reads this+0x1D8, calls 0x660F30 | confirmed |
+| 0x65CD60 | "section done?" check | returns bool (true -> advance section) | confirmed |
+| 0x763240 | footstep-sound gate | plays the footstep sound when GlobalPtr()[0x4FC8]==1 && [0x4FCB]==2 | confirmed |
+| 0x660F30 | transform (big) | the transform applied to the player (called by 0x65CD10) | likely |
+
 ## Added after the Ganado climb investigation (2026-12-27)
 
 | address | estimated name | what it does | conf. |

@@ -171,6 +171,8 @@ struct __declspec(align(4)) GLOBAL_WK
 	uint32_t* pWep_44;
 	uint32_t* pCore_48;
 	uint32_t* pOption_4C;
+	// Object-point manager the ladder routine bio4.exe+0x364620 climbs: its six slots +0x9c, +0xa0, +0xa4, +0xa8, +0xac, +0xb0 each hold a
+	// value V whose resolved point (pOption_50 + V) is the `this` for the per-section transform bio4.exe+0x25CD10. See player.h.
 	uint32_t* pOption_50;
 	uint32_t Flags_SYSTEM_0_54[1];
 	uint32_t Flags_DISP_0_58[1];
