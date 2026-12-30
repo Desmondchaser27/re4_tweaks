@@ -38,6 +38,10 @@ extern cPlayer__subScrCheck_Fn cPlayer__subScrCheck;
 // - Ladder climbing: routine bio4.exe+0x364620 (thiscall-free, cPlayer* as its argument; switch on byte +0xFE; role confirmed by a live sound trace, name is an estimate).
 //   Sounds are queued while the motion frame (+0x290) is inside a narrow range, so on every tick of it: bank 6 cue 0x60/0x61 or bank 5 cue 2/3, then
 //   bank 1 cue 0x2A. 16 such pairs up to about bio4.exe+0x364DB0; guarded by AnimFrameSoundFix (FrameRateFixes.cpp).
+// - Ladder routine states: player r_no_1 (+0xFD) = 0x10; r_no_2 (+0xFE) going up: 1 get on, 2 climb (+0x428 loops), 3 get off at the top;
+//   going down starts at 0xA (estimate). +0x448 is the height (pos.y) the current section starts from. Position comes from the
+//   animation's root motion, so an added pos.x/z offset persists. The Bitores Mendez fight ladder (starts near 35682 / -8000 / -67716,
+//   facing -z) has Leon off to his right in every version; LadderNudge_Update (FrameRateFixes.cpp) shifts him.
 class cPlayer : public cEm
 {
 public:

@@ -565,6 +565,8 @@ void Framelimiter_Hook(uint8_t isAliveEvt_result)
 	ThrownSpinFix_Update();
 	void RackFix_Update(); // FrameRateFixes.cpp
 	RackFix_Update();
+	void LadderNudge_Update(); // FrameRateFixes.cpp
+	LadderNudge_Update();
 
 	BinocularZoomFix();
 
