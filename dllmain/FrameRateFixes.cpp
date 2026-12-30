@@ -10,6 +10,7 @@
 #include "SDK/emBoat.h"
 #include "SDK/emDoor.h"
 #include "SDK/emRack.h"
+#include "SDK/em18.h"
 #include "SDK/esp.h"
 #include "SDK/etcObj.h"
 #include "SDK/objSpear.h"
