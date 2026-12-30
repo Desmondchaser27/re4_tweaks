@@ -57,6 +57,9 @@ public:
 	Vec Scale_498;
 	Vec Campos_4A4;
 	// Be_flg_4B0 bits seen so far (estimates, other bits unknown):
+	//   0x80       weapon-hit dispatch (bio4.exe+0x373b0) skips the hit when this is set (the "already hit" latch);
+	//              never set for the merchant (cEm18), so his knife re-hits are not skipped (FUNCTIONS.md,
+	//              "Merchant knife-hit sound repeat")
 	//   0x20000    climb window, set while animation event bit 0x0400 is active
 	//   0x11000    when either is set, the world collision flags (em+0x2CE) are cleared for the step
 	//   0x40000000 stunned-enemy kick choice: set = forward kick (prompt callback bio4.exe+0x57390, which sets player byte +0xFF to 1),

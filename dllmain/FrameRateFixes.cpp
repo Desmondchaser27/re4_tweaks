@@ -719,6 +719,79 @@ static void HitSoundOnce_Install()
 	HitSoundOnce<2>::Install("player kick B", "E8 ? ? ? ? D9 E8 83 C4 18 D8 9E 90");
 }
 
+// Merchant (cEm18) knife-hit throttle.
+// The shop merchant dies in a single knife hit, yet the weapon-hit dispatch (FUN_004373b0) re-fires for every tick the
+// knife stays overlapping him - the log shows the death sound (bank 8, cue 0x0E) queued on 9 consecutive frames, every
+// one of them on the already-dead enemy (hp=0, r_no_0_FC = cEm::Routine0::Die). The enemy object carries no RTTI (its
+// [em-4] slot is null), so the class name can't be used to gate. Instead: for a given enemy, let the first hit of a
+// swipe through and drop the redundant re-hits within one swipe's worth of frames. A legitimate separate attack on any
+// enemy lands well outside that window, so this can't swallow a real hit.
+typedef int(__thiscall* MerchantHitFn)(void* thisptr, int arg1, int arg2);
+static MerchantHitFn MerchantHitOrig = nullptr;
+
+struct MerchantHitSlot { uintptr_t em; uint32_t frame; };
+static MerchantHitSlot s_merchantHit = { 0, 0 };
+static int s_mhtDropped = 0;
+
+// true = drop this redundant hit, false = let it through (first hit of the swipe)
+static bool MerchantHitGate(void* em)
+{
+	if (!re4t::cfg->bFixSoundRepeat || !em)
+		return false;
+	const uint32_t frame = (uint32_t)GlobalPtr()->frameCounter_530C;
+	const uint32_t window = (CurrentFrameRate() / 30) * 16;         // ~one knife swipe
+	if (s_merchantHit.em == (uintptr_t)em && frame > s_merchantHit.frame && frame - s_merchantHit.frame < window)
+	{
+		s_mhtDropped++;                                           // redundant hit in the same swipe
+		if (s_mhtDropped <= 3 || (s_mhtDropped & 31) == 0)
+			spd::log()->info("[MHT] em={} frame={} -> DROP (redundant, total dropped {})", (void*)em, frame, s_mhtDropped);
+		return true;
+	}
+	s_merchantHit = { (uintptr_t)em, frame };
+	return false;
+}
+
+// Replaces the game's `CALL FUN_0042c570` (the hit handler). Entry: ECX = enemy, [ESP]=ret, [ESP+4]=arg1, [ESP+8]=arg2.
+// Tail-calls the original on the first hit (so its `ret` returns to the game with the stack exactly as the game set it)
+// and simply drops the redundant hits within one swipe. Naked because the game passes `this` in ECX (__thiscall).
+static void __declspec(naked) MerchantHitThrottle()
+{
+	__asm
+	{
+		pushad
+		mov  eax, ecx
+		push eax
+		call MerchantHitGate
+		add  esp, 4
+		test al, al
+		popad
+		jnz  L_mht_drop
+		jmp  [MerchantHitOrig]
+	L_mht_drop:
+		ret
+	}
+}
+
+static void MerchantHitThrottle_Install()
+{
+	// F6 86 B0 04 00 00 80  TEST [esi+0x4B0],0x80   the "already hit" latch
+	// 75 0B                 JNZ <skip the hit>
+	// 6A 08                 PUSH 0x8
+	// 50                    PUSH EAX
+	// E8 ? ? ? ?            CALL FUN_0042c570       hit handler -> death sound
+	// 83 C4 08              ADD ESP,0x8
+	auto pattern = hook::pattern("F6 86 B0 04 00 00 80 75 0B 6A 08 50 E8 ? ? ? ? 83 C4 08");
+	if (pattern.count_hint(1).empty())
+	{
+		spd::log()->info("{} -> pattern not found", __FUNCTION__);
+		return;
+	}
+	uint8_t* call = pattern.get(0).get<uint8_t>(12);
+	MerchantHitOrig = (MerchantHitFn)injector::GetBranchDestination(call).as_int();
+	injector::MakeCALL(call, MerchantHitThrottle, true);
+	spd::log()->info("{} -> merchant (cEm18) knife hit throttled to one per swipe", __FUNCTION__);
+}
+
 // Must run after EventSoundRepeatFix, which looks for direct calls to the queue function
 static void SoundRepeatGuards_Install()
 {
@@ -4311,6 +4384,7 @@ void re4t::init::FrameRateFixes()
 	TurnStepFix();
 	AngleApproachFix();
 	HitSoundOnce_Install();
+	MerchantHitThrottle_Install();
 	EventSoundRepeatFix((uintptr_t)HitSoundOnce<0>::orig);
 	SoundRepeatGuards_Install();
 	AnimEventRepeatFix(); // replaces the old SeConsume_Install() sound filter

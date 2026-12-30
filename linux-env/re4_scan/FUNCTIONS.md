@@ -277,6 +277,16 @@ All addresses are static code addresses in bio4.exe (image base 0x400000, no rel
   Above 30 FPS he moved erratically with the per-term fixes, and also wrong (differently) without them; scaling Stretchy by dt^2 was not enough. Fix that looks right: run the routine with deltaTime 1, keep the part state (cParts +0x150..0x19C) only once per 30 FPS frame, and blend the drawn direction in the pose step (vec sub call at 0x679385: pos+0x15C minus anchor+0x70; a child's anchor is its parent's position).
 - Pose step of 0x677FE0 (0x6790C0..0x6794CF): hang direction from part matrix +0xC, rotation toward pos - anchor, translation = anchor (0x40E46C).
 
+## Merchant knife-hit sound repeat (2026-12-30)
+The shop merchant (cEm18) dies in one knife hit, but the death sound (bank 8, cue 0x0E) was queued on ~9 consecutive frames - the blade stays overlapping the now-dead enemy and the hit dispatch re-fires every tick. The game's own "already hit" latch (`TEST [em+0x4B0],0x80; JNZ`) right above the call does not stop it. Fixed by throttling the hit at its dispatch site (MerchantHitThrottle in FrameRateFixes.cpp).
+| address | name (estimate) | notes |
+|---|---|---|
+| bio4.exe+0x373b0 (0x4373b0) | WeaponHitDispatch | weapon-hit dispatcher; `CALL`s the hit handler at 0x4373d1; guard `TEST [ESI+0x4B0],0x80; JNZ skip` immediately before it |
+| bio4.exe+0x2c570 (0x42c570) | HitHandler | applies the hit; the death sound (bank 8, cue 0x0E) is queued inside |
+- The hit enemy object at the call site has [em]=vtable (0xb0e344 in the test), [em-4]=0: NO RTTI slot, so the class name can't be used to gate the throttle. Distinct from the cEm18 cloth vtable 0xB0EAC0 above (they share base entries at slots 1/2/3/6/7, differ at 0/4/5/8).
+- All ~9 re-fires were on the already-dead enemy (hp_324=0, r_no_0_FC=0x03 = cEm::Routine0::Die); the killing blow is registered elsewhere.
+- Fix: pattern `F6 86 B0 04 00 00 80 75 0B 6A 08 50 E8 ? ? ? ? 83 C4 08` (unique in bio4.exe) redirects that `CALL` to a naked stub (ECX=enemy, __thiscall) that lets the first hit of a swipe through and drops re-hits on the same enemy within (frameRate/30)*16 frames. Gated on bFixSoundRepeat. Verified: one clean death-sound play, the redundant hits logged as `[MHT] … DROP`.
+
 ## Stunned enemy kick choice (2026-12-28)
 | address | name (estimate) | notes |
 |---|---|---|
