@@ -2741,8 +2741,104 @@ static void LightFlickerFix()
 	spd::log()->info("{} -> light flicker runs in 30 FPS steps", __FUNCTION__);
 }
 
+// "Find its id": the bolt-flame is one of many dynamic sprites in the shared update pool.
+// No inline hook (they crash). Instead, a background thread periodically reads the sprite
+// pool from known globals and logs each dynamic sprite's vtable + state. The user can
+// correlate the log timestamps with crossbow fire events to identify the flame's vtable.
+#include <thread>
+#include <atomic>
+
+static std::atomic<bool> g_boltFlameTraceRunning{false};
+
+static void BoltFlameTraceThread()
+{
+	g_boltFlameTraceRunning = true;
+	int lastActive = -1;
+	uint64_t startTick = GetTickCount64();
+	uint64_t lastLog = 0;
+	uint64_t lastDiag = 0;
+
+	while (g_boltFlameTraceRunning.load())
+	{
+		// Read list base from global 0xc53660
+		uint32_t listBase = *(uint32_t*)0xc53660;
+		uint32_t arrayBase = 0;
+		int count = -1;
+		if (listBase)
+		{
+			arrayBase = *(uint32_t*)(listBase + 0xc5e0);
+			count = *(int*)(listBase + 0xc5e8);
+		}
+
+		uint64_t t = GetTickCount64() - startTick;
+
+		// DIAG: dump the raw pointers/count every ~2s so the log shows
+		// WHICH guard is failing (listBase null? arrayBase null? count 0? >200?
+		// or all fine but 0 active sprites?).
+		if (t - lastDiag >= 2000)
+		{
+			int active = 0;
+			if (arrayBase && count > 0 && count <= 4096)
+			{
+				for (int i = 0; i < count; i++)
+					if (*(uint32_t*)(arrayBase + i * 0x168)) active++;
+			}
+			spd::log()->info("[BoltFlameTrace] DIAG listBase={:#010x} arrayBase={:#010x} count={} active={}",
+				listBase, arrayBase, count, active);
+			lastDiag = t;
+		}
+
+		if (arrayBase && count > 0 && count <= 4096)
+		{
+			int active = 0;
+			for (int i = 0; i < count; i++)
+			{
+				uint8_t* sprite = (uint8_t*)(arrayBase + i * 0x168);
+				if (*(uint32_t*)sprite) active++;  // vtable != 0
+			}
+
+			// Snapshot every ~200ms, and always when the active set changes
+			// (sprite created/destroyed). Continuous age/size per sprite lets us
+			// separate a state-reuse bug (age does NOT reset on reload) from a
+			// rate bug (age resets to ~0 but climbs ~4x too fast at 120 FPS).
+			if (t - lastLog >= 200 || active != lastActive)
+			{
+				spd::log()->info("[BoltFlameTrace] t={}ms active={} total={}", t, active, count);
+				for (int i = 0; i < count; i++)
+				{
+					uint8_t* sprite = (uint8_t*)(arrayBase + i * 0x168);
+					uint32_t vtable = *(uint32_t*)sprite;
+					if (!vtable) continue;
+					uint32_t parent = *(uint32_t*)(sprite + 0x24);
+					uint32_t kind   = *(uint32_t*)(sprite + 0x28);
+					uint32_t dyn    = *(uint32_t*)(sprite + 0x20) & 0x1000000 ? 1 : 0;
+					float  age     = *(float*)(sprite + 0x58);
+					float  w       = *(float*)(sprite + 0x74);
+					float  h       = *(float*)(sprite + 0x78);
+					spd::log()->info("  [{}] vt={:#010x} par={:#010x} kind={:#06x} dyn={} age={:.3f} {}x{}",
+						i, vtable, parent, kind, dyn, age, (int)w, (int)h);
+				}
+				lastLog = t;
+				lastActive = active;
+			}
+		}
+		Sleep(50); // poll every 50ms
+	}
+}
+
+static void TraceBoltFlame()
+{
+	if (!re4t::cfg->bTraceBoltFlame)
+		return;
+	spd::log()->info("[BoltFlameTrace] starting background trace thread");
+	std::thread(BoltFlameTraceThread).detach();
+}
+
 void re4t::init::FrameRateFixes()
 {
+	// DEBUG: isolate the bolt-flame's sprite id (vtable) by logging dynamic sprites' vtable + size
+	TraceBoltFlame();
+
 	// Fix the speed of falling items
 	{
 		// Treasure (emItem_R1_Drop) (Items from bird nests are handled by another function that already has deltaTime_70 applied to it)

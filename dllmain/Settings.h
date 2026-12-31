@@ -117,6 +117,8 @@ public:
 	bool bFixEnemyPhysicsAtHigherFPS = true; // corpse sinking/sliding, slope and floor physics of enemies, thrown weapon spin
 	bool bFixEnemyBehaviorAtHigherFPS = true; // enemy turning speed, climbing over obstacles, jumping down from ledges and the kick offered on stunned enemies
 	bool bFixSoundRepeat = true; // 120FPS only: stops animation events (footsteps, kicks, etc.) from queueing their sound several times in a row
+	bool bFixBoltFlame = true; // the crossbow bolt's flame sprite bypassed the 30Hz step and updated every tick, so at 120FPS it aged/grew 4x too fast; gate it back to the 30Hz step
+	bool bTraceBoltFlame = false; // DEBUG: log each dynamic sprite's vtable + size to isolate the bolt-flame's id
 	int iFrameRateOverride = 0; // 0 = use the "variableframerate" value from the game's config.ini, otherwise 30/60/120
 	bool bMultithreadFix = true;
 	bool bPrecacheModels = false;
