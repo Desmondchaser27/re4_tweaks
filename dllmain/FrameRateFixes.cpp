@@ -2834,10 +2834,98 @@ static void TraceBoltFlame()
 	std::thread(BoltFlameTraceThread).detach();
 }
 
+// ---- bFixBoltFlame: clamp the crossbow loaded-bolt flame to its initial size ----
+//
+// The crossbow's loaded-bolt "flame" sprite is reused on reload (fire -> ready)
+// instead of being re-initialized, so it keeps its grown size (the "ball of
+// light", up to ~516x620) rather than resetting to its initial ~70x200. We don't
+// have a clean inline hook for the EST/derived-vtable re-init (inline hooks
+// mid-function crash), so a watchdog clamps any pooled bolt-flame back to its
+// initial size the moment it has grown. The flame's identity is the "growing"
+// sprite group (kinds 0x0237/0x023a/0x023e/0x0240/0x0243, initial 70x200).
+//
+// Sprite pool (confirmed): mgr = *0xC53660; arrayBase = mgr+0xC5E0;
+// count = mgr+0xC5E8; stride = 0x168. Sprite fields: +0x28 kind (u32),
+// +0x74 width (float), +0x78 height (float).
+static constexpr float BoltFlameInitW = 70.0f;
+static constexpr float BoltFlameInitH = 200.0f;
+static std::atomic<bool> g_boltFlameFixRunning{false};
+static std::atomic<uint32_t> g_boltFlameFixes{0};
+
+static bool IsBoltFlameKind(uint32_t kind)
+{
+	switch (kind)
+	{
+	case 0x00000237:
+	case 0x0000023a:
+	case 0x0000023e:
+	case 0x00000240:
+	case 0x00000243:
+		return true;
+	default:
+		return false;
+	}
+}
+
+static void BoltFlameFixThread()
+{
+	g_boltFlameFixRunning = true;
+	uintptr_t logCounter = 0;
+
+	while (g_boltFlameFixRunning)
+	{
+		uintptr_t mgr = *(uintptr_t*)0xC53660;
+		if (mgr && mgr > 0x10000)
+		{
+			uint32_t count = *(uint32_t*)(mgr + 0xC5E8);
+			uintptr_t arr = *(uintptr_t*)(mgr + 0xC5E0);
+			if (arr && arr > 0x10000 && count > 0 && count < 0x400)
+			{
+				uint8_t* base = (uint8_t*)arr;
+				for (uint32_t i = 0; i < count; ++i)
+				{
+					uint8_t* s = base + i * 0x168;
+					uint32_t kind = *(uint32_t*)(s + 0x28);
+					if (!IsBoltFlameKind(kind))
+						continue;
+
+					float w = *(float*)(s + 0x74);
+					float h = *(float*)(s + 0x78);
+					// Only clamp a GROWN flame (the bug). A correctly-sized
+					// flame (70x200) is left alone so we never fight a
+					// legitimate first-bolt sprite.
+					if (w > BoltFlameInitW + 1.0f || h > BoltFlameInitH + 1.0f)
+					{
+						*(float*)(s + 0x74) = BoltFlameInitW;
+						*(float*)(s + 0x78) = BoltFlameInitH;
+						uint32_t n = ++g_boltFlameFixes;
+						if ((logCounter++ & 0x3F) == 0)
+							spd::log()->info("[BoltFlameFix] clamped flame {} {}x{} -> {}x{}", i, w, h, BoltFlameInitW, BoltFlameInitH);
+						if (n == 1 || (n & 0xFF) == 0)
+							spd::log()->info("[BoltFlameFix] total resets: {}", n);
+					}
+				}
+			}
+		}
+		Sleep(10); // poll every 10ms
+	}
+}
+
+static void FixBoltFlame()
+{
+	if (!re4t::cfg->bFixBoltFlame)
+		return;
+	spd::log()->info("[BoltFlameFix] starting watchdog (initial size {}x{})", BoltFlameInitW, BoltFlameInitH);
+	std::thread(BoltFlameFixThread).detach();
+}
+
 void re4t::init::FrameRateFixes()
 {
 	// DEBUG: isolate the bolt-flame's sprite id (vtable) by logging dynamic sprites' vtable + size
 	TraceBoltFlame();
+
+	// Fix: clamp the crossbow loaded-bolt flame back to its initial size on reload
+	FixBoltFlame();
 
 	// Fix the speed of falling items
 	{
