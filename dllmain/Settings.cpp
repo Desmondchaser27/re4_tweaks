@@ -249,6 +249,8 @@ void ReadSettingsIni(std::wstring ini_path, setType type)
 		re4t::cfg->bReplaceFramelimiter = ini.getBool("FRAME RATE", "ReplaceFramelimiter", re4t::cfg->bReplaceFramelimiter);
 		re4t::cfg->bFixBinocularZoomSpeed = ini.getBool("FRAME RATE", "FixBinocularZoomSpeed", re4t::cfg->bFixBinocularZoomSpeed);
 		re4t::cfg->bFixSoundRepeat = ini.getBool("FRAME RATE", "FixSoundRepeat", re4t::cfg->bFixSoundRepeat);
+		re4t::cfg->bFixBoltFlame = ini.getBool("FRAME RATE", "FixBoltFlame", re4t::cfg->bFixBoltFlame);
+		re4t::cfg->bTraceBoltFlame = ini.getBool("FRAME RATE", "TraceBoltFlame", re4t::cfg->bTraceBoltFlame);
 		re4t::cfg->bFixEnemyPhysicsAtHigherFPS = ini.getBool("FRAME RATE", "FixEnemyPhysicsAtHigherFPS", re4t::cfg->bFixEnemyPhysicsAtHigherFPS);
 		re4t::cfg->bFixEnemyBehaviorAtHigherFPS = ini.getBool("FRAME RATE", "FixEnemyBehaviorAtHigherFPS", re4t::cfg->bFixEnemyBehaviorAtHigherFPS);
 		re4t::cfg->iFrameRateOverride = ini.getInt("FRAME RATE", "FrameRateOverride", re4t::cfg->iFrameRateOverride);
