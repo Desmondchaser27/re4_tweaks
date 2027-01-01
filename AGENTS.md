@@ -3,7 +3,8 @@
 dinput8.dll mod for RE4 UHD. 32-bit MSVC C++, built on Linux with cl.exe under Wine (not clang-cl). PRs: `--repo Desmondchaser27/re4_tweaks --base master`, never upstream.
 
 ## Build
-- `linux-env/re4_build/build.sh` is the only check (no tests). Say if not tried in game.
+- `linux-env/re4_build/build.sh` is the only automated check (no tests). A clean build does NOT mean the fix works.
+- **Test the fix in-game BEFORE opening a PR.** A clean build + log output is not verification — open the PR only after the behavior is confirmed in game (and say so in the PR body). Never open a PR marked "untested in game"; close/hold it until it's tested.
 - To try in game (game closed): `RE4_GAME_DIR="/mnt/Gaming/Games/steamapps/common/Resident Evil 4/Bin32" linux-env/re4_build/build.sh --deploy`.
 - Always full rebuild (no header dep tracking). If the last file stalls, rerun ninja in `linux-env/re4_build`.
 - Never pipe the build to `head`/`tail` (can kill Wine); log to a file and grep `error`.
