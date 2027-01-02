@@ -211,7 +211,8 @@ public:
 	uint8_t dummy03_53;
 	uint32_t SelectMask_54;
 	Vec Offset_58;
-	Vec Size_64;
+	Vec Size_64; // magnitude drives the render-record color scale in
+	             // FUN_006c7580 (bio4.exe+0x2c7580), model+0x1C8.
 	float Radius_70;
 };
 assert_size(cLightInfo, 0x74);

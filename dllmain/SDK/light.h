@@ -105,7 +105,8 @@ public:
 	uint32_t Dummy9_34;
 	Vec TypeFree_38;
 	uint8_t unk_44[52];
-	uint8_t MoveFree_78[128];
+	uint8_t MoveFree_78[128]; // Id-specific state; byte +0x90 feeds the
+	                         // render-record color in FUN_006c7580.
 	uint8_t unk_F8[64];
 	uint8_t Rno0_138;
 	uint8_t Rno1_139;
